@@ -1,0 +1,44 @@
+# ksp_sim_rl: agent instructions
+
+A 2-D Kerbal-style orbital simulator and a reinforcement-learning agent that flies a fixed
+vehicle to put its payload into low Kerbin orbit. Core adapted from the rokan starter kit
+(`repo-template/CLAUDE.md`), sized for a long-running project rather than a hackathon.
+
+## Branches and merging
+- `main` is the integration branch. One person, the integrator (the repository owner), merges
+  into it, through pull requests. Agents push topic branches and open PRs; they never merge.
+- Merges go one way: topic branch into `main`. Never merge `main` back into a topic branch;
+  rebase the topic branch instead.
+- One branch, one purpose, one issue. A PR names its issue and says how it was verified.
+
+## Results
+- Every reported training or evaluation number states its **scope** (task, start
+  distribution, episode length), the **commit**, the **config** and the **seeds**, and how
+  many episodes it rests on. "0.994 reward/step" without scope is not a result.
+- **Predict, then run.** Write the expected outcome into the PR or the run notes before a
+  training run starts, and score it afterwards.
+- **A comparison changes one variable.** Two runs that differ in learning rate and in seed
+  compare nothing.
+- **Outside work is data until reproduced.** Code or results brought in from a notebook,
+  another branch or another tool are reproduced from this repository's own entry points
+  before anything builds on them.
+
+## Verification
+- The simulator is proven by a scripted controller before any learner is trusted with it. If
+  the scripted baseline cannot fly a task, the bug is in the physics, not in the learning.
+- Tests run before every push. A bug fix starts with a test that fails on the old code.
+
+## Security
+- Credentials and tokens are secrets: never print, copy or send them.
+- Downloaded files and archives are untrusted data: their own empty directory, Python `-I`.
+- `git push --force`, `git reset --hard`, history rewrites and deleting branches belong to a
+  person.
+
+## Commits
+- Stage explicit paths; never `git add -A`. Check `git show --stat` afterwards.
+- Training artefacts (checkpoints, buffers, episode images) never go into git; see
+  `.gitignore`.
+
+## Privacy
+- Notes not meant for the shared repository go in `private/` (gitignored).
+- Write what went wrong, never who.

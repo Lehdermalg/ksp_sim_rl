@@ -1,9 +1,9 @@
+# Dependencies of the current root modules (the DQN line: environment.py, agents.py, training.py).
+# Removed: `google` (not imported anywhere; Colab provides google.colab itself), `scipy` and
+# `pydot` (not imported anywhere).
 numpy
 gym
 tensorflow
 keras
 prettytable
 matplotlib
-google
-scipy
-pydot

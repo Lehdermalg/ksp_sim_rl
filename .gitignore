@@ -1,4 +1,37 @@
+# --- training artefacts: reproducible from code + seed, too large for git ---
+# Experience buffers, checkpoints, episode images and tables are outputs of a run.
+# Keep them next to the run (runs/<name>/) or in cloud storage, never in history.
 /learning/*/archive/
-/learning/orbital_drop_one_agent/foo_4/episode_images/
-/learning/orbital_drop_one_agent/foo_4/episode_tables/
-/learning/orbital_drop_one_agent/foo_4/training/
+/learning/**/experience_buffers/
+/learning/**/training/
+/learning/**/episode_images/
+/learning/**/episode_tables/
+/learning/orbital_drop_one_agent/foo_4/
+/training/checkpoints/
+/runs/
+/checkpoints/
+*.weights.h5
+*.keras
+*.h5
+ckpt-*
+checkpoint__*
+
+# --- private notes: feedback, drafts, anything not meant for the shared repo ---
+private/*
+!private/README.md
+
+# --- secrets ---
+.env
+*.token
+credentials*.json
+
+# --- python / tooling ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+build/
+dist/
