@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ksp-sim"
+version = "0.2.0"
+description = "2-D Kerbal-style orbital simulator and RL agents that fly a fixed vehicle to low Kerbin orbit"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+viz = ["matplotlib", "prettytable"]
+test = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["ksp_sim*"]
+
+[tool.pytest.ini_options]
+# `test/` holds the legacy DQN-line tests (run them with `python -m unittest discover test`).
+testpaths = ["tests"]
+pythonpath = ["."]
