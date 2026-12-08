@@ -13,6 +13,7 @@ dependencies = ["numpy>=1.26"]
 [project.optional-dependencies]
 viz = ["matplotlib", "prettytable"]
 test = ["pytest>=8"]
+rl = ["tensorflow>=2.16"]
 
 [tool.setuptools.packages.find]
 include = ["ksp_sim*"]
@@ -21,3 +22,4 @@ include = ["ksp_sim*"]
 # `test/` holds the legacy DQN-line tests (run them with `python -m unittest discover test`).
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["tf: needs TensorFlow (install the rl extra)"]
