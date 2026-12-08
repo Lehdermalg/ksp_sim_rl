@@ -425,27 +425,29 @@ class Rocket(object):
         self.acceleration_mps2 += self.current_throttled_thrust_n / self.total_mass_kg * _thrust_versor
 
     def calculate_ra_rp(self, planet: Planet) -> None:
-        """Calculates the ship APO- and PERI-apses for the current planet"""
+        """Calculates the ship APO- and PERI-apsis RADII for the current planet.
+
+        Uses the semi-latus rectum p = h^2 / mu, so r_peri = p / (1 + e) and
+        r_apo = p / (1 - e). The previous version computed r_peri as `0.5*|f2 - f1| - a`,
+        which is `-a*(1 - e)`: negative for every bound orbit. For an unbound trajectory
+        (e >= 1) the apoapsis is infinite.
+        """
         r = self.position_m - planet.position_m
         r_versor = np.linalg.norm(r)
-        v = self.velocity_mps
-        v_versor = np.linalg.norm(v)
-
-        # This code is NOT unreachable
-        ang_mom = np.cross(r, v)
+        v = self.velocity_mps - planet.velocity_mps
         mu = planet.gravitational_parameter
-        # e = r / np.linalg.norm(r) - np.cross(v, l) / g_h   # 3D for whatever future reasons...
-        e = np.array([r[0]/r_versor - ang_mom * v[1]/mu,
-                      r[1]/r_versor + ang_mom * v[0]/mu])
-        # print(f"ecc: {e}")
 
-        a = mu * r_versor / (2.0 * mu - r_versor * pow(v_versor, 2))
-        f1 = planet.position_m
-        # f2 = -2.0 * a * e     # 3D for whatever future reasons... # second-tier comment: BRO! I'm cheering for this!
-        f2 = np.array([-2.0 * a * e[0],
-                       -2.0 * a * e[1]])
-        r_apo = 0.5*np.linalg.norm(f2-f1) + a
-        r_peri = 0.5*np.linalg.norm(f2-f1) - a
+        # z-component of r x v. Written out because np.cross on 2-D vectors was deprecated
+        # in NumPy 2.0 and now raises.
+        ang_mom = r[0] * v[1] - r[1] * v[0]
+        # eccentricity vector e = (v x h) / mu - r / |r|, with h along z
+        e = np.array([v[1] * ang_mom / mu - r[0] / r_versor,
+                      -v[0] * ang_mom / mu - r[1] / r_versor])
+        ecc = float(np.linalg.norm(e))
+
+        p = ang_mom * ang_mom / mu
+        r_peri = p / (1.0 + ecc)
+        r_apo = p / (1.0 - ecc) if ecc < 1.0 else np.inf
 
         self.r_apo_peri = np.array([r_apo, r_peri])
 

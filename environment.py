@@ -254,8 +254,10 @@ class SimpleKSPEnv(gym.Env):
             self.ship.acceleration_r_fi_mps2[1] / self._a_max,
             # Ra [m] (apoapsis)
             # Rp [m] (periapsis)
-            self.ship.r_apo_peri[0] / (2.0 * self.planet.radius_m),
-            self.ship.r_apo_peri[1] / (2.0 * self.planet.radius_m),
+            # Clipped to the declared observation bounds: the apoapsis is infinite on an
+            # escape trajectory, and an inf must never reach the network.
+            np.clip(self.ship.r_apo_peri[0] / (2.0 * self.planet.radius_m), -1.0, 1.0),
+            np.clip(self.ship.r_apo_peri[1] / (2.0 * self.planet.radius_m), -1.0, 1.0),
             # ad(v).X [m/s²] (air drag acceleration)
             acc_d_mps2 / self._a_max,
             # Fuel [u]
