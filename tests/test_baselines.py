@@ -1,0 +1,82 @@
+"""Scripted controllers: proof that the simulator can fly each task."""
+
+import unittest
+
+from ksp_sim.baselines import run_scripted_episode, run_scripted_mission, scripted_mission_action
+from ksp_sim.environment import Environment
+from tests.helpers import KERBIN, R_K, TARGET_ALT
+
+
+class TestScriptedMission(unittest.TestCase):
+    """The vehicle is built for one job: put its payload into low Kerbin orbit. These assert
+    the whole mission is flyable with the delta-control model, from the pad."""
+
+    ORBIT = None
+
+    def _mission(self):
+        if TestScriptedMission.ORBIT is None:
+            TestScriptedMission.ORBIT = run_scripted_mission(dt=0.5, max_steps=5000, verbose=False)
+        return TestScriptedMission.ORBIT
+
+    def test_mission_survives(self):
+        env = self._mission()
+        self.assertFalse(env.ship.crashed)
+
+    def test_mission_reaches_a_stable_orbit(self):
+        """Periapsis must clear the atmosphere, or the orbit decays and the payload is lost.
+        A previous mission controller ended at 8.7 km periapsis and passed a naive check."""
+        env = self._mission()
+        self.assertGreater(
+            env.ship.r_periapsis, KERBIN.radius_m + KERBIN.altitude_cutoff_m,
+            "periapsis inside the atmosphere: this orbit decays",
+        )
+        self.assertLess(env.ship.eccentricity, 0.05)
+
+    def test_mission_does_not_burn_itself_dry(self):
+        """The payload has to arrive with margin. Regression: the controller used to keep
+        thrashing inside the dead-band and burn all 2700 m/s of remaining dV."""
+        env = self._mission()
+        self.assertGreater(env.ship.dv_remaining_mps(env.planet), 500.0)
+
+    def test_orbit_is_held_not_just_reached(self):
+        """Reaching orbit is not enough if the controller then wrecks it."""
+        env = self._mission()
+        self.assertLess(abs(env.ship.current_alt_m - env.target_alt_m) / env.target_alt_m, 0.15)
+
+    def test_phases_only_advance(self):
+        """Regression: an unlatched phase selector relit the engines on a finished orbit."""
+        env = Environment(model=None, reinforcement_learning=False, dt=0.5,
+                          max_steps=10, going_to_orbit=True, seed=0)
+        order = {"ascent": 0, "coast": 1, "circularise": 2}
+        seen = 0
+        for _ in range(400):
+            scripted_mission_action(env.ship, env.planet, env.target_alt_m)
+            rank = order[env.ship.mission_phase]
+            self.assertGreaterEqual(rank, seen, "mission phase went backwards")
+            seen = rank
+            env.ship.make_force_iteration(dt=0.5, planet=env.planet)
+            if env.ship.crashed:
+                break
+
+
+class TestScriptedBaseline(unittest.TestCase):
+    def test_scripted_controller_reaches_orbit(self):
+        """If this fails, the bug is in the simulator, not in the learning."""
+        for vf in (0.80, 0.95, 1.10):
+            env = run_scripted_episode(dt=1.0, max_steps=900, velocity_factor=vf,
+                                       record=False, verbose=False)
+            ship = env.ship
+            self.assertFalse(ship.crashed, f"v_factor={vf}")
+            self.assertLess(ship.eccentricity, 0.02, f"v_factor={vf}")
+            self.assertLess(
+                abs(ship.semi_major_axis_m - (R_K + TARGET_ALT)) / (R_K + TARGET_ALT), 0.02, f"v_factor={vf}"
+            )
+            self.assertGreater(ship.r_periapsis, R_K + 0.9 * TARGET_ALT, f"v_factor={vf}")
+
+    def test_scripted_controller_beats_doing_nothing(self):
+        """The reward must actually prefer the good trajectory."""
+        good = run_scripted_episode(dt=1.0, max_steps=600, velocity_factor=0.8,
+                                    record=False, verbose=False)
+        idle = run_scripted_episode(dt=1.0, max_steps=600, velocity_factor=0.8,
+                                    record=False, verbose=False, throttle_override=0.0)
+        self.assertGreater(good.episode_cumulated_rewards, 5.0 * idle.episode_cumulated_rewards)

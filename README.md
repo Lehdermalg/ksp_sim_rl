@@ -4,7 +4,35 @@ A 2-D Kerbal-Space-Program-style orbital simulator, and reinforcement-learning a
 fixed vehicle: three Twin Boar engines, nine Rockomax tanks and a 10 t payload, whose job is to
 put that payload into low Kerbin orbit (75 km).
 
-## Current layout
+## Quick start
+
+```
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[test,viz]"
+pytest                                                  # the simulator test suite, no TensorFlow needed
+python -m ksp_sim.baselines circularise --velocity-factor 0.8 --plot
+python -m ksp_sim.baselines mission --plot              # pad -> 75 km orbit, scripted
+```
+
+The scripted baselines prove each task is flyable before any learner is trusted with it. From
+the package, today:
+
+| task | result |
+|---|---|
+| circularise from 0.8 × v_circ at 75 km | 676.3 / 673.7 km, e = 0.002, 4831 m/s dV left |
+| circularise from 1.2 × v_circ | 676.3 / 673.8 km, e = 0.002, 4802 m/s dV left |
+| launch from the pad | 676.0 / 674.5 km, e = 0.001, first stage dropped (30 t), 2701 m/s dV left |
+
+## The package: `ksp_sim/`
+
+| module | what it is |
+|---|---|
+| `planet`, `parts`, `rocket` | the simulator; steering authority comes from the engine gimbal (Twin Boar 1.5°) and reaction wheels over the moment of inertia, so it falls with the throttle and rises as the tanks empty |
+| `controls` | the action space: throttle and pitch rate, both rates rather than setpoints |
+| `reward`, `environment` | episodes, curriculum, observations; any callable `obs -> (mu, value)` can drive it |
+| `baselines` | scripted controllers for circularisation and the full mission |
+
+## The original modules
 
 | path | what it is |
 |---|---|
@@ -39,9 +67,9 @@ git checkout 1d5ffb1 -- learning/orbital_drop_one_agent/experience_buffers \
     learning/orbital_drop_one_agent/training/checkpoints training/checkpoints
 ```
 
-## Setup
+## Setup for the original modules
 
 ```
-python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+python -m unittest discover test
 ```
