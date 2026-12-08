@@ -1,0 +1,38 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  simulator:
+    name: simulator (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -e ".[test]"
+      - run: pytest -q -m "not tf"
+
+  rl:
+    # TensorFlow is a large install; keep it out of the simulator job so a slow or broken TF
+    # release never blocks the simulator tests.
+    name: rl (tensorflow)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[test,rl]"
+      # exit code 5 means "no tests selected": a pass until the first tf-marked test exists
+      - run: pytest -q -m tf || [ $? -eq 5 ]
