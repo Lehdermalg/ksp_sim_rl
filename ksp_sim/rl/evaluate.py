@@ -1,0 +1,113 @@
+"""Evaluate a trained policy deterministically (sigma = 0), past the training horizon.
+
+    python -m ksp_sim.rl.evaluate runs/repro-01                       # latest weights
+    python -m ksp_sim.rl.evaluate runs/repro-01 --weights checkpoints/cp-0280.weights.h5 --plot
+
+It answers the questions the training curve cannot:
+
+- Is the orbit **held** after the training horizon, or does it decay or escape?
+- Is it held **with the engines off**, or by station-keeping on the throttle? The reward cannot
+  tell those apart (orbital quality and fuel trade off almost exactly), so the throttle trace
+  and the dV left are reported separately.
+- Does it work across the **hardest** start distribution, not only the one the curriculum
+  happened to be on?
+
+Writes `eval-<weights>.json` into the run directory.
+"""
+
+import argparse
+import json
+import math
+import os
+
+import numpy as np
+
+from ksp_sim.controls import action_to_controls
+from ksp_sim.environment import Environment
+from ksp_sim.rl.config import TrainConfig
+
+HARDEST = 1.0e6  # a progress signal past the top of the curriculum: full start distribution
+
+
+def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: int = 4000,
+             seed: int = 424242, plot: bool = False) -> dict:
+    from ksp_sim.rl.model import build_model
+
+    config = TrainConfig.load(os.path.join(run_dir, "config.json"))
+    weights = weights or "latest.weights.h5"
+    model = build_model(hidden=config.hidden, layers=config.layers)
+    model.load_weights(os.path.join(run_dir, weights))
+
+    episodes_out = []
+    for k in range(episodes):
+        env = Environment(model=model, reinforcement_learning=True, dt=config.dt, max_steps=max_steps,
+                          progress_signal=HARDEST, sigma=0.0, seed=seed + k, record_table=plot and k == 0)
+        ship, planet = env.ship, env.planet
+        v_circ0 = planet.orbital_velocity_mps(altitude_m=ship.current_alt_m)
+        start_vf = ship.norm_velocity_mps / v_circ0
+        env.simulate_flight()
+
+        throttle = np.array([action_to_controls(a)[0] for a in env.episode_actions])
+        second_half = throttle[len(throttle) // 2:]
+        n = max(len(env.episode_rewards), 1)
+        stable = (np.isfinite(ship.r_periapsis)
+                  and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
+                  and not ship.crashed)
+        episodes_out.append({
+            "seed": seed + k,
+            "start_velocity_factor": round(float(start_vf), 4),
+            "outcome": env.terminated_reason,
+            "steps": n,
+            "reward_per_step": round(env.episode_cumulated_rewards / n, 4),
+            "final_alt_km": round(ship.current_alt_m / 1e3, 2),
+            "apoapsis_km": round(ship.r_apoapsis / 1e3, 2) if math.isfinite(ship.r_apoapsis) else None,
+            "periapsis_km": round(ship.r_periapsis / 1e3, 2) if math.isfinite(ship.r_periapsis) else None,
+            "eccentricity": round(float(ship.eccentricity), 5),
+            "stable_orbit": bool(stable),
+            "dv_left_mps": round(ship.dv_remaining_mps(planet), 1),
+            "throttle_on_fraction_second_half": round(float(np.mean(second_half > 0.0)), 4) if len(second_half) else None,
+        })
+        if plot and k == 0:
+            env.plot_graphs()
+
+    summary = {
+        "run_dir": run_dir,
+        "weights": weights,
+        "episodes": episodes,
+        "max_steps": max_steps,
+        "dt": config.dt,
+        "sigma": 0.0,
+        "start_distribution": "hardest curriculum level",
+        "stable_orbits": sum(e["stable_orbit"] for e in episodes_out),
+        "mean_reward_per_step": round(float(np.mean([e["reward_per_step"] for e in episodes_out])), 4),
+        "mean_dv_left_mps": round(float(np.mean([e["dv_left_mps"] for e in episodes_out])), 1),
+        "per_episode": episodes_out,
+    }
+    out = os.path.join(run_dir, f"eval-{os.path.basename(weights).replace('.weights.h5', '')}.json")
+    json.dump(summary, open(out, "w"), indent=2)
+    return summary
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="python -m ksp_sim.rl.evaluate", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("run_dir")
+    p.add_argument("--weights", help="path inside the run dir (default latest.weights.h5)")
+    p.add_argument("--episodes", type=int, default=8)
+    p.add_argument("--max-steps", type=int, default=4000)
+    p.add_argument("--seed", type=int, default=424242)
+    p.add_argument("--plot", action="store_true", help="plot the first episode (needs the viz extra)")
+    args = p.parse_args(argv)
+    s = evaluate(args.run_dir, args.weights, args.episodes, args.max_steps, args.seed, args.plot)
+
+    print(f"{s['stable_orbits']}/{s['episodes']} stable orbits after {s['max_steps']} steps, "
+          f"mean reward/step {s['mean_reward_per_step']}, mean dV left {s['mean_dv_left_mps']} m/s")
+    for e in s["per_episode"]:
+        print(f"  start {e['start_velocity_factor']:.3f} v_circ | {e['outcome']:8s} | ra/rp "
+              f"{e['apoapsis_km']}/{e['periapsis_km']} km | e {e['eccentricity']:.4f} | dV {e['dv_left_mps']} "
+              f"| throttle on {e['throttle_on_fraction_second_half']} of 2nd half")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

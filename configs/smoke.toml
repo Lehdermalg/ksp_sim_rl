@@ -1,0 +1,9 @@
+# A few seconds of training, to check that the pipeline runs end to end. Proves nothing about
+# learning.
+epochs = 2
+episodes_per_epoch = 2
+max_steps = 60
+minibatch = 64
+ppo_passes = 2
+save_every = 1
+verbose_every = 0

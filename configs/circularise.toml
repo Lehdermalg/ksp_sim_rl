@@ -1,0 +1,31 @@
+# Circularisation from near 75 km: the notebook v20 settings that reached 0.994 reward/step
+# at epoch 284 (16/16 episodes ran the full 1200 steps).
+#
+# Scope: starts at 75 km +- curriculum noise and 0.80-1.02 x circular velocity once the
+# curriculum is complete; dt = 1 s; 1200-step episodes. Not launch-to-orbit.
+
+epochs = 400
+episodes_per_epoch = 16
+max_steps = 1200
+dt = 1.0
+
+algo = "ppo"
+discount_factor = 0.99
+gae_lambda = 0.95
+ppo_clip = 0.2
+ppo_passes = 6
+minibatch = 512
+value_coef = 0.5
+
+learning_rate = 2.0e-3
+clipnorm = 0.5
+
+hidden = 64
+layers = 2
+
+curriculum_ema = 0.3
+save_every = 20
+
+# the notebook's seeds; a reproduction should change these
+seed = 9171
+env_seed = 0

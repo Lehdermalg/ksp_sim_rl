@@ -243,8 +243,14 @@ class Environment(object):
     def flight_step(self):
         if self.reinforcement_learning and self.model is not None:
             mu, value = self.policy_forward(self.obs)
-            action = sample_action(mu, self.sigma, self.rng)
-            log_prob = float(np.sum(gaussian_log_prob_np(mu, self.sigma, action)))
+            if self.sigma > 0.0:
+                action = sample_action(mu, self.sigma, self.rng)
+                log_prob = float(np.sum(gaussian_log_prob_np(mu, self.sigma, action)))
+            else:
+                # deterministic evaluation: act on the mean; a zero-width Gaussian has no
+                # finite log-density, and nothing trains on these steps anyway
+                action = np.clip(np.asarray(mu, dtype=float).reshape(-1), 0.0, 1.0)
+                log_prob = 0.0
 
             self.episode_observations.append(self.obs.copy())
             self.episode_actions.append(action.copy())
