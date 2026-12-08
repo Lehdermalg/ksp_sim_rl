@@ -23,6 +23,13 @@ the package, today:
 | circularise from 1.2 × v_circ | 676.3 / 673.8 km, e = 0.002, 4802 m/s dV left |
 | launch from the pad | 676.0 / 674.5 km, e = 0.001, first stage dropped (30 t), 2701 m/s dV left |
 
+## Colab
+
+[`notebooks/ksp_sim_v21.ipynb`](notebooks/ksp_sim_v21.ipynb) installs this repository and calls
+the package: tests, scripted baselines, training with a live plot, evaluation. It keeps runs on
+Google Drive so a disconnected runtime can resume. Set `BRANCH` in its first cell to try a pull
+request before it is merged.
+
 ## Training
 
 ```
@@ -80,7 +87,7 @@ purpose; results go into PRs as numbers and plots, not as checkpoints.
 | `planet.py`, `ship_part.py`, `rocket.py`, `physics.py`, `maths.py`, `constants.py` | the simulator |
 | `environment.py`, `reward.py` | a `gym` environment around it |
 | `agents.py`, `training.py`, `learning/*/main.py` | the DQN line: discrete throttle and angle deltas, replay buffers, a two-agent variant |
-| `HOML_v3_KSP_SIM_18_reinforcement_learning.ipynb` | the notebook line (policy gradient), Colab |
+| `notebooks/archive/` | the earlier notebooks: v18 as committed, the newer v18 from Colab, and v20 (the source of `ksp_sim/`) |
 | `test/` | flight scripts and rocket tests |
 
 ## Work in progress
