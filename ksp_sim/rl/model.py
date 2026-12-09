@@ -33,7 +33,9 @@ def gaussian_log_prob_tf(mu, sigma, action):
 def losses(model, obs, actions, old_log_probs, advantages, value_targets, sigma,
            algo: str = "ppo", clip: float = 0.2):
     """`(policy_loss, value_loss)` for one mini-batch. `algo="reinforce"` drops the clipping
-    and the ratio, leaving the vanilla policy gradient."""
+    and the ratio, leaving a plain policy gradient: one pass per epoch, no trust region. Fed
+    the GAE advantages training computes, that is a policy gradient with a learned baseline
+    (actor-critic), not vanilla REINFORCE on whole-episode returns."""
     mu, value = model(obs, training=True)
     log_probs = tf.reduce_sum(gaussian_log_prob_tf(mu, sigma, actions), axis=1)
     if algo == "ppo":

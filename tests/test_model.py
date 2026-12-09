@@ -1,10 +1,12 @@
 """The actor-critic network, its losses, and the training entry points. Needs TensorFlow
 (`pip install -e ".[rl]"`); skipped without it."""
 
+import csv
 import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -137,3 +139,67 @@ class TestEntryPoints(unittest.TestCase):
             summary = evaluate(run_dir, episodes=2, max_steps=40)
             self.assertEqual(len(summary["per_episode"]), 2)
             self.assertTrue(os.path.exists(os.path.join(run_dir, "eval-latest.json")))
+
+
+class Killed(BaseException):
+    """Stands in for the process dying (Colab disconnect, preempted VM): not an Exception,
+    so nothing in the code under test can catch it."""
+
+
+class TestInterruptedRuns(unittest.TestCase):
+    """REGRESSION (PR #14 review): a run killed while it writes its files must still resume,
+    without a duplicated or mangled epoch in metrics.csv."""
+
+    def _run_then_kill_during_epoch_2(self, run_dir, kill_patch):
+        config = TrainConfig.load(SMOKE)  # 2 epochs: 0, 1
+        quiet = lambda *_: None  # noqa: E731
+        train(config, run_dir, log=quiet)
+        longer = TrainConfig.load(os.path.join(run_dir, "config.json"), epochs=3)
+        with kill_patch, self.assertRaises(Killed):
+            train(longer, run_dir, resume=True, log=quiet)
+        return longer, quiet
+
+    def _assert_resumes_cleanly(self, run_dir, longer, quiet):
+        train(longer, run_dir, resume=True, log=quiet)
+        self.assertEqual(json.load(open(os.path.join(run_dir, "state.json")))["epoch"], 2)
+        with open(os.path.join(run_dir, "metrics.csv"), newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([r["epoch"] for r in rows], ["0", "1", "2"])
+        for r in rows:  # DictReader files surplus fields under None and fills missing ones with None
+            self.assertNotIn(None, r, f"mangled row: {r}")
+            self.assertNotIn(None, r.values(), f"mangled row: {r}")
+            float(r["seconds"])
+
+    def test_killed_while_writing_state(self):
+        real_dump = json.dump
+
+        def dump(obj, *args, **kwargs):
+            if isinstance(obj, dict) and "progress_signal" in obj:
+                raise Killed
+            return real_dump(obj, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as run_dir:
+            longer, quiet = self._run_then_kill_during_epoch_2(run_dir, mock.patch("json.dump", dump))
+            self.assertEqual(json.load(open(os.path.join(run_dir, "state.json")))["epoch"], 1)
+            self._assert_resumes_cleanly(run_dir, longer, quiet)
+
+    def test_killed_while_saving_weights(self):
+        def save_weights(model, filepath, *args, **kwargs):
+            with open(filepath, "wb") as f:
+                f.write(b"half a file")
+            raise Killed
+
+        with tempfile.TemporaryDirectory() as run_dir:
+            longer, quiet = self._run_then_kill_during_epoch_2(
+                run_dir, mock.patch.object(tf.keras.Model, "save_weights", save_weights))
+            self._assert_resumes_cleanly(run_dir, longer, quiet)
+
+    def test_killed_while_appending_metrics(self):
+        with tempfile.TemporaryDirectory() as run_dir:
+            config = TrainConfig.load(SMOKE)
+            quiet = lambda *_: None  # noqa: E731
+            train(config, run_dir, log=quiet)
+            with open(os.path.join(run_dir, "metrics.csv"), "a") as f:
+                f.write("2,0.97")  # the process died mid-row: no newline, most fields missing
+            longer = TrainConfig.load(os.path.join(run_dir, "config.json"), epochs=3)
+            self._assert_resumes_cleanly(run_dir, longer, quiet)

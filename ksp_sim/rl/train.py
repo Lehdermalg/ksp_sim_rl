@@ -14,6 +14,13 @@ A run directory is self-describing:
 
 The optimiser state is not saved, so a resumed run restarts Adam's moment estimates. That is
 a small perturbation, but it means a resumed run is not bit-identical to an uninterrupted one.
+
+A run can be killed at any moment (a Colab disconnect, a preempted VM). Each epoch therefore
+appends its metrics row, then replaces the weights, then replaces `state.json`; weights and
+state are written to a temporary file and moved into place, so neither is ever half-written.
+`state.json` is the commit point: `--resume` starts after the epoch it names and first drops
+any metrics row past that epoch, and any half-written one. A kill between the weights and the
+state replays one epoch from the newer weights; nothing is lost or duplicated.
 """
 
 import argparse
@@ -39,14 +46,64 @@ METRIC_FIELDS = [
 ]
 
 
-def _git_meta() -> dict:
-    here = os.path.dirname(os.path.abspath(__file__))
+def _git_meta(path: str = None) -> dict:
+    """Commit and dirty flag of the checkout at `path` (default: this package's). Both are
+    None when there is no git checkout (a non-editable install): unknown, not "clean"."""
+    here = path or os.path.dirname(os.path.abspath(__file__))
     def git(*args):
         try:
-            return subprocess.run(["git", *args], cwd=here, capture_output=True, text=True, timeout=10).stdout.strip()
+            p = subprocess.run(["git", *args], cwd=here, capture_output=True, text=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
-            return ""
-    return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
+            return None
+        return p.stdout.strip() if p.returncode == 0 else None
+    commit = git("rev-parse", "HEAD")
+    if not commit:
+        return {"commit": None, "dirty": None}
+    status = git("status", "--porcelain")
+    return {"commit": commit, "dirty": None if status is None else bool(status)}
+
+
+def _replace_json(obj, path: str) -> None:
+    """Write `obj` to `path` so that a kill at any moment leaves the old file or the new one,
+    never a truncated one."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _replace_weights(model, path: str) -> None:
+    """`model.save_weights(path)`, via a temporary file in the same directory. Keras insists
+    on the `.weights.h5` suffix, so the temporary name keeps it."""
+    tmp = path[: -len(".weights.h5")] + ".tmp.weights.h5"
+    model.save_weights(tmp)
+    os.replace(tmp, path)
+
+
+def _trim_metrics(metrics_path: str, last_epoch: int) -> None:
+    """Keep the header and the complete rows up to `last_epoch`; drop rows a killed run wrote
+    past its last saved state, and a half-written last row."""
+    with open(metrics_path, newline="") as f:
+        text = f.read()
+    rows = list(csv.reader(text.splitlines()))
+    header, body = rows[0], rows[1:]
+    keep = []
+    for r in body:
+        if len(r) != len(header):
+            continue
+        try:
+            if int(r[0]) <= last_epoch:
+                keep.append(r)
+        except ValueError:
+            continue
+    if len(keep) == len(body) and text.endswith("\n"):
+        return
+    tmp = metrics_path + ".tmp"
+    with open(tmp, "w", newline="") as f:
+        csv.writer(f).writerows([header] + keep)
+    os.replace(tmp, metrics_path)
 
 
 def _log(line: str) -> None:
@@ -74,6 +131,7 @@ def train(config: TrainConfig, run_dir: str, resume: bool = False, log=_log) -> 
     if resume:
         state = json.load(open(state_path))
         model.load_weights(latest_path)
+        _trim_metrics(metrics_path, state["epoch"])
         start_epoch = state["epoch"] + 1
         progress_signal, ema = state["progress_signal"], state["curriculum_ema"]
         rng = np.random.default_rng([config.seed, start_epoch])
@@ -153,11 +211,11 @@ def train(config: TrainConfig, run_dir: str, resume: bool = False, log=_log) -> 
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
 
-        model.save_weights(latest_path)
+        # order matters; see the module docstring. state.json is the commit point, so it goes last
+        _replace_weights(model, latest_path)
         if epoch % config.save_every == 0 or epoch == config.epochs - 1:
-            model.save_weights(os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
-        json.dump({"epoch": epoch, "progress_signal": progress_signal, "curriculum_ema": ema},
-                  open(state_path, "w"), indent=2)
+            _replace_weights(model, os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
+        _replace_json({"epoch": epoch, "progress_signal": progress_signal, "curriculum_ema": ema}, state_path)
 
         log(
             f"epoch {epoch:4d} | r/step {row['mean_step_reward']:6.3f} (best {row['best_step_reward']:6.3f}) "

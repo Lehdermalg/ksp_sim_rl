@@ -29,6 +29,19 @@ from ksp_sim.rl.config import TrainConfig
 HARDEST = 1.0e6  # a progress signal past the top of the curriculum: full start distribution
 
 
+def is_stable_orbit(ship, planet) -> bool:
+    """Bound (e < 1, so the apoapsis is finite) with the whole orbit above the atmosphere, and
+    not crashed. An escape trajectory also has a finite periapsis above the atmosphere: the
+    eccentricity check is what rules it out."""
+    return bool(
+        not ship.crashed
+        and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0
+        and np.isfinite(ship.r_apoapsis)
+        and np.isfinite(ship.r_periapsis)
+        and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
+    )
+
+
 def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: int = 4000,
              seed: int = 424242, plot: bool = False) -> dict:
     from ksp_sim.rl.model import build_model
@@ -50,9 +63,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         throttle = np.array([action_to_controls(a)[0] for a in env.episode_actions])
         second_half = throttle[len(throttle) // 2:]
         n = max(len(env.episode_rewards), 1)
-        stable = (np.isfinite(ship.r_periapsis)
-                  and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
-                  and not ship.crashed)
+        stable = is_stable_orbit(ship, planet)
         episodes_out.append({
             "seed": seed + k,
             "start_velocity_factor": round(float(start_vf), 4),
