@@ -83,7 +83,7 @@ class TestScriptedMission(unittest.TestCase):
 
     def test_orbit_is_on_target(self):
         """Both apsides within 0.5 km of the 75 km target. The velocity law ended at
-        75.73/74.96 km."""
+        75.76/74.96 km."""
         ship, _ = self._flight()
         r_target = KERBIN.radius_m + TARGET_ALT
         self.assertLess(abs(ship.r_apoapsis - r_target), 500.0, "apoapsis off target [m]")

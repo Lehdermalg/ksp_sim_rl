@@ -84,6 +84,10 @@ def trim_action(ship: Rocket, planet: Planet, r_target: float, window_deg: float
     close to circular, a small burn made a little off the apsis moves the line of apsides by
     degrees; gating every step on the window turned one trim into a dozen pulses. The
     throttle spreads the delta-v over about `spread_s`, whatever the time step.
+
+    The latch is `ship.throttle > 0`, so it also sees a burn the velocity law was making at the
+    hand-over. That burn continues only if it already points within `cone_deg` of prograde or
+    retrograde; on the scripted mission (dt 0.5 and 1) it is cut on the first trim step.
     """
     mu = planet.gravitational_parameter
     x = ship.position_m - planet.position_m
