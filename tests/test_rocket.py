@@ -263,6 +263,23 @@ class TestIntegrator(unittest.TestCase):
         self.assertLess(e_max, 1e-5, "apparent eccentricity of a circular orbit")
         self.assertLess(vr_max, 0.05, "apparent radial velocity [m/s] of a circular orbit")
 
+    def test_powered_flight_converges_at_second_order(self):
+        """REGRESSION (review of #20): drawing the whole step's propellant before the first
+        half-kick gave both halves the end-of-step mass, a first-order error in the thrust
+        acceleration. A 60 s full-throttle prograde burn at dt = 1 s ended 3.11 m/s away from
+        the same burn at dt = 0.01 s."""
+        def burn(dt):
+            ship = make_ship(v_factor=0.8)
+            ship.throttle = 100.0
+            ship.thrust_angle = math.pi / 2.0
+            for _ in range(int(round(60.0 / dt))):
+                ship.make_force_iteration(dt=dt, planet=KERBIN)
+            self.assertFalse(ship.crashed)
+            return ship.velocity_mps.copy()
+
+        gap = float(np.linalg.norm(burn(1.0) - burn(0.01)))
+        self.assertLess(gap, 0.1, "velocity after a 60 s burn, dt = 1 s against dt = 0.01 s [m/s]")
+
     def test_specific_energy_is_conserved_without_thrust(self):
         # start high enough that the periapsis clears the atmosphere, or drag (correctly)
         # removes energy and the test measures the wrong thing
