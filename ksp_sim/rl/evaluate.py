@@ -69,13 +69,13 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
             "start_velocity_factor": round(float(start_vf), 4),
             "outcome": env.terminated_reason,
             "steps": n,
-            "reward_per_step": round(env.episode_cumulated_rewards / n, 4),
-            "final_alt_km": round(ship.current_alt_m / 1e3, 2),
-            "apoapsis_km": round(ship.r_apoapsis / 1e3, 2) if math.isfinite(ship.r_apoapsis) else None,
-            "periapsis_km": round(ship.r_periapsis / 1e3, 2) if math.isfinite(ship.r_periapsis) else None,
+            "reward_per_step": round(float(env.episode_cumulated_rewards) / n, 4),
+            "final_alt_km": round(float(ship.current_alt_m) / 1e3, 2),
+            "apoapsis_km": round(float(ship.r_apoapsis) / 1e3, 2) if math.isfinite(ship.r_apoapsis) else None,
+            "periapsis_km": round(float(ship.r_periapsis) / 1e3, 2) if math.isfinite(ship.r_periapsis) else None,
             "eccentricity": round(float(ship.eccentricity), 5),
             "stable_orbit": bool(stable),
-            "dv_left_mps": round(ship.dv_remaining_mps(planet), 1),
+            "dv_left_mps": round(float(ship.dv_remaining_mps(planet)), 1),
             "throttle_on_fraction_second_half": round(float(np.mean(second_half > 0.0)), 4) if len(second_half) else None,
         })
         if plot and k == 0:
