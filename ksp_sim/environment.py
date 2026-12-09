@@ -222,6 +222,7 @@ class Environment(object):
             r_periapsis=ship.r_periapsis,
             planet_radius_m=self.planet.radius_m,
             target_alt_m=self.target_alt_m,
+            atmosphere_m=self.planet.altitude_cutoff_m,
         )
         fuel0 = ship.initial_fuel_mass_kg if ship.initial_fuel_mass_kg > 0 else 1.0
         fuel_frac = np.clip(ship.total_fuel_mass_kg / fuel0, 0.0, 1.0)
