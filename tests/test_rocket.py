@@ -242,8 +242,26 @@ class TestIntegrator(unittest.TestCase):
             ship.make_force_iteration(dt=1.0, planet=KERBIN)
         r1 = float(np.linalg.norm(ship.position_m))
         self.assertFalse(ship.crashed)
-        self.assertLess(abs(r1 - r0) / r0, 5e-3, "semi-implicit Euler drift too large at dt=1")
+        self.assertLess(abs(r1 - r0) / r0, 5e-3, "integrator drift too large at dt=1")
         self.assertLess(ship.eccentricity, 5e-3)
+
+    def test_circular_orbit_looks_circular_at_every_step(self):
+        """REGRESSION (#17): semi-implicit Euler stored the velocity half a step ahead of the
+        position, so a perfectly circular orbit at the training dt = 1 s read as e up to
+        3.4e-3 with a radial velocity of up to 7.75 m/s. Position and velocity must refer to
+        the same instant: the remaining error is O(dt^2)."""
+        ship = make_ship(v_factor=1.0)
+        ship.throttle = 0.0
+        r0 = R_K + TARGET_ALT
+        period_s = 2.0 * math.pi * math.sqrt(r0 ** 3 / MU)
+        e_max = vr_max = 0.0
+        for _ in range(int(period_s) + 1):  # one full orbit at dt = 1
+            ship.make_force_iteration(dt=1.0, planet=KERBIN)
+            e_max = max(e_max, ship.eccentricity)
+            vr_max = max(vr_max, abs(ship.velocity_r_fi_mps[0]))
+        self.assertFalse(ship.crashed)
+        self.assertLess(e_max, 1e-5, "apparent eccentricity of a circular orbit")
+        self.assertLess(vr_max, 0.05, "apparent radial velocity [m/s] of a circular orbit")
 
     def test_specific_energy_is_conserved_without_thrust(self):
         # start high enough that the periapsis clears the atmosphere, or drag (correctly)

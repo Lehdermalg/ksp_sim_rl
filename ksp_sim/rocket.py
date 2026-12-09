@@ -436,17 +436,36 @@ class Rocket(object):
         self.calculate_throttled_twr_u()
 
     def make_force_iteration(self, dt: float, planet: Planet):
-        """One semi-implicit Euler step."""
+        """One velocity-Verlet step: half a kick, a drift, the forces again at the new position,
+        the other half kick.
+
+        Position and velocity then refer to the same instant, and the error is O(dt^2).
+        Semi-implicit Euler, used until #17, left the velocity half a step ahead of the
+        position: a perfectly circular orbit at dt = 1 s read as e = 3.4e-3 with a radial
+        velocity of up to 7.75 m/s, which the agent observed and the scripted controller
+        corrected.
+
+        This step's propellant is drawn before the first force evaluation, so both halves see
+        the same mass and the same throttle. The second evaluation takes gravity, air density,
+        drag and engine thrust at the new position, with drag on the half-kicked velocity.
+        Afterwards the derived quantities (gravity, density, TWR, acceleration) describe the
+        end of the step, not its start.
+        """
         if self.crashed:
             return
 
+        half_dt = 0.5 * dt
         self.calculate_properties(planet=planet)
         self.consume_fuel(dt=dt)
         self._recalculate_masses()
         self.calculate_total_acceleration_mps2(planet=planet, dt=dt)
+        self.velocity_mps = self.velocity_mps + self.acceleration_mps2 * half_dt
 
-        self.velocity_mps = self.velocity_mps + self.acceleration_mps2 * dt
         self.position_m = self.position_m + self.velocity_mps * dt
+
+        self.calculate_properties(planet=planet)
+        self.calculate_total_acceleration_mps2(planet=planet, dt=dt)
+        self.velocity_mps = self.velocity_mps + self.acceleration_mps2 * half_dt
 
         self.calculate_relative_altitude_m(planet=planet)
 
