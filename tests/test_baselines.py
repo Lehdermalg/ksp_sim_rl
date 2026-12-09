@@ -2,7 +2,10 @@
 
 import unittest
 
+import numpy as np
+
 from ksp_sim.baselines import run_scripted_episode, run_scripted_mission, scripted_mission_action
+from ksp_sim.controls import action_to_controls
 from ksp_sim.environment import Environment
 from tests.helpers import KERBIN, R_K, TARGET_ALT
 
@@ -42,6 +45,49 @@ class TestScriptedMission(unittest.TestCase):
         """Reaching orbit is not enough if the controller then wrecks it."""
         env = self._mission()
         self.assertLess(abs(env.ship.current_alt_m - env.target_alt_m) / env.target_alt_m, 0.15)
+
+    FLIGHT = None
+
+    def _flight(self):
+        """The same mission, stepped here so every step's throttle is seen: the recorded table
+        samples every 5 s and misses 0.5 s burns."""
+        if TestScriptedMission.FLIGHT is None:
+            env = Environment(model=None, reinforcement_learning=False, going_to_orbit=True,
+                              dt=0.5, max_steps=5000, seed=0)
+            ship, planet = env.ship, env.planet
+            in_orbit, burns, was_on = False, 0, False
+            for _ in range(5000):
+                throttle, pitch_rate = action_to_controls(
+                    scripted_mission_action(ship, planet, env.target_alt_m))
+                in_orbit = in_orbit or (np.isfinite(ship.r_periapsis) and ship.r_periapsis
+                                        > planet.radius_m + planet.altitude_cutoff_m)
+                if in_orbit and throttle > 0.0 and not was_on:
+                    burns += 1
+                was_on = throttle > 0.0
+                ship.throttle = throttle
+                ship.command_pitch_rate(pitch_rate, env.dt)
+                ship.make_force_iteration(dt=env.dt, planet=planet)
+                if ship.crashed:
+                    break
+            TestScriptedMission.FLIGHT = (ship, burns)
+        return TestScriptedMission.FLIGHT
+
+    def test_few_correction_burns_once_in_orbit(self):
+        """REGRESSION (#18): after the periapsis cleared the atmosphere, the velocity-matching
+        law fired 11 short, mostly radial burns in 2500 s. Its radial term asks for 0.02 m/s per
+        metre off target, so 70 m of altitude plus the orbit's own ~1 m/s of radial velocity
+        crossed the 2 m/s dead-band once per orbit. Apsis trims need one burn per apsis."""
+        ship, burns = self._flight()
+        self.assertFalse(ship.crashed)
+        self.assertLessEqual(burns, 2, "correction burns after the periapsis cleared the atmosphere")
+
+    def test_orbit_is_on_target(self):
+        """Both apsides within 0.5 km of the 75 km target. The velocity law ended at
+        75.73/74.96 km."""
+        ship, _ = self._flight()
+        r_target = KERBIN.radius_m + TARGET_ALT
+        self.assertLess(abs(ship.r_apoapsis - r_target), 500.0, "apoapsis off target [m]")
+        self.assertLess(abs(ship.r_periapsis - r_target), 500.0, "periapsis off target [m]")
 
     def test_phases_only_advance(self):
         """Regression: an unlatched phase selector relit the engines on a finished orbit."""
