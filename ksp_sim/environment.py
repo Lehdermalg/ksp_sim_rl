@@ -10,6 +10,7 @@ import os
 import numpy as np
 
 from ksp_sim.controls import action_to_controls, gaussian_log_prob_np, sample_action
+from ksp_sim.mathutil import wrap_pi
 from ksp_sim.parts import engine_boar, ft_Jumbo_64, ft_x200_32
 from ksp_sim.planet import Planets
 from ksp_sim.reward import orbital_reward
@@ -283,7 +284,7 @@ class Environment(object):
             self.episode_cumulated_rewards += self.step_reward
             self.t = round(self.t + self.dt, 6)
 
-            if self.record_table and step % max(1, int(round(5.0 / self.dt))) == 0:
+            if self.record_table:
                 self.add_table_row()
 
             if self.ship.crashed:
@@ -315,11 +316,16 @@ class Environment(object):
             "Time [s]", "dt r [u]", "cum r [u]", "R [m]", "phi [deg]",
             "V [m/s]", "Vr [m/s]", "Vphi [m/s]", "Ra [km]", "Rp [km]", "e",
             "Throttle", "Thrust phi [deg]", "TWR", "Alt [m]", "Fuel [u]", "Mass [kg]",
+            "Off prograde [deg]", "dV left [m/s]",
         ]
         self.rows = []
+        self.row_phases = []   # the mission controller's phase per row, None without one
 
     def add_table_row(self):
+        """Record the current state. Called every step when `record_table` is on: it used to
+        be every 5 s, which hid the 0.5 s correction burns the plots are meant to show (#19)."""
         s = self.ship
+        prograde = math.atan2(s.velocity_r_fi_mps[1], s.velocity_r_fi_mps[0])
         self.rows.append(
             [
                 self.t, self.step_reward, self.episode_cumulated_rewards,
@@ -328,8 +334,10 @@ class Environment(object):
                 s.r_apoapsis / 1e3, s.r_periapsis / 1e3, s.eccentricity,
                 s.throttle, math.degrees(s.thrust_angle), s.current_throttled_twr_u,
                 s.current_alt_m, s.total_lf_u + s.total_ox_u, s.total_mass_kg,
+                math.degrees(wrap_pi(s.thrust_angle - prograde)), s.dv_remaining_mps(self.planet),
             ]
         )
+        self.row_phases.append(getattr(s, "mission_phase", None))
 
     def print_table(self, max_rows: int = 40):
         """v18 printed every recorded row of every episode of every epoch, which is millions
@@ -345,52 +353,24 @@ class Environment(object):
             table.add_row(row)
         print(table)
 
-    def plot_graphs(self, save: bool = False):
+    def plot_graphs(self, save: bool = False, show: bool = True):
+        """Draw the recorded episode (see `ksp_sim.flightplot`). In a notebook it displays the
+        figure; `save` also writes it into the checkpoint folder. Returns the figure when
+        `show` is False, for the caller to save or close."""
         import matplotlib.pyplot as plt
+
+        from ksp_sim.flightplot import draw_flight
 
         if not self.rows:
             print("Nothing recorded: pass record_table=True to reset().")
-            return
-        data = np.array(self.rows, dtype=float)
-        t, cum_r = data[:, 0], data[:, 2]
-        r, phi = data[:, 3], np.deg2rad(data[:, 4])
-        ra_km, rp_km, ecc = data[:, 8], data[:, 9], data[:, 10]
-        throttle, thrust_phi = data[:, 11], data[:, 12]
-        alt_km = data[:, 14] / 1e3
-
-        fig, (ax, alt_plot, misc_plot) = plt.subplots(1, 3, figsize=(21, 6))
-
-        from matplotlib.patches import Circle
-
-        pr = self.planet.radius_m
-        px, py = r * np.cos(phi), r * np.sin(phi)
-        lim = max(np.max(r), pr + self.target_alt_m) * 1.2
-        ax.set_xlim([-lim, lim]); ax.set_ylim([-lim, lim]); ax.set_aspect("equal")
-        ax.add_patch(Circle((0, 0), pr, color="tab:blue", alpha=0.6))
-        ax.add_patch(Circle((0, 0), pr + self.target_alt_m, fill=False, ls="--", ec="red", alpha=0.6))
-        ax.plot(px, py, "g-", lw=1.0, label="trajectory")
-        ax.set_title(f"Trajectory ({self.terminated_reason})"); ax.legend(); ax.grid(alpha=0.3)
-
-        alt_plot.plot(t, alt_km, "k-", label="altitude")
-        alt_plot.plot(t, ra_km - pr / 1e3, color="purple", label="apoapsis alt")
-        alt_plot.plot(t, rp_km - pr / 1e3, color="orange", label="periapsis alt")
-        alt_plot.axhline(self.target_alt_m / 1e3, color="red", ls=":", label="target")
-        alt_plot.set_ylim([-50, max(200, self.target_alt_m / 1e3 * 3)])
-        alt_plot.set_title("Orbital parameters [km]"); alt_plot.legend(); alt_plot.grid(alpha=0.3)
-
-        misc_plot.plot(t, throttle, "g-", label="throttle [%]")
-        misc_plot.plot(t, thrust_phi, "b-", label="thrust angle [deg]")
-        twin = misc_plot.twinx()
-        twin.plot(t, ecc, "r-", label="eccentricity")
-        twin.plot(t, cum_r / max(1.0, np.max(np.abs(cum_r))) , "m--", label="return (scaled)")
-        misc_plot.set_title("Controls"); misc_plot.grid(alpha=0.3)
-        lines, labels = misc_plot.get_legend_handles_labels()
-        l2, lab2 = twin.get_legend_handles_labels()
-        twin.legend(lines + l2, labels + lab2, loc="best")
-
-        fig.tight_layout()
+            return None
+        fig = draw_flight(self, plt.figure(figsize=(21, 11)))
         if save and self.checkpoint_folder:
             os.makedirs(self.checkpoint_folder, exist_ok=True)
-            fig.savefig(f"{self.checkpoint_folder}/{self.epoch:04d}_{self.episode:03d}.png", dpi=80)
+            fig.savefig(f"{self.checkpoint_folder}/{self.epoch:04d}_{self.episode:03d}.png",
+                        dpi=80, bbox_inches="tight")
+        if not show:
+            return fig
         plt.show()
-        plt.close("all")
+        plt.close(fig)
+        return None

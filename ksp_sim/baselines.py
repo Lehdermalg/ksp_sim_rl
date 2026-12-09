@@ -226,7 +226,7 @@ def run_scripted_mission(dt: float = 0.5, max_steps: int = 2400, seed: int = 0,
         env.episode_rewards.append(env.step_reward)
         env.episode_cumulated_rewards += env.step_reward
         env.t = round(env.t + env.dt, 6)
-        if record and step % max(1, int(round(5.0 / env.dt))) == 0:
+        if record:
             env.add_table_row()
         if env.ship.crashed:
             env.terminated_reason = "crashed"
@@ -270,7 +270,7 @@ def run_scripted_episode(dt: float = 1.0, max_steps: int = 1500, seed: int = 0,
         env.episode_rewards.append(env.step_reward)
         env.episode_cumulated_rewards += env.step_reward
         env.t = round(env.t + env.dt, 6)
-        if record and step % max(1, int(round(5.0 / env.dt))) == 0:
+        if record:
             env.add_table_row()
         if env.ship.crashed:
             env.terminated_reason = "crashed"
