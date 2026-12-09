@@ -70,3 +70,15 @@ class TestEnvironment(unittest.TestCase):
         b = Environment(model=self.tiny_model, max_steps=25, dt=1.0, seed=7)
         b.simulate_flight()
         np.testing.assert_allclose(a.episode_rewards, b.episode_rewards, rtol=1e-9)
+
+
+class TestDeterministicEvaluation(unittest.TestCase):
+    def test_zero_sigma_acts_on_the_mean_without_nans(self):
+        """sigma = 0 is evaluation mode: no sampling, and no log of a zero-width density."""
+        policy = StubPolicy(seed=3)
+        env = Environment(model=policy, max_steps=30, dt=1.0, seed=11, sigma=0.0)
+        env.simulate_flight()
+        self.assertTrue(np.all(np.isfinite(env.episode_log_probs)))
+        obs = np.array(env.episode_observations, dtype="float32")
+        mu, _ = policy(obs)
+        np.testing.assert_allclose(np.array(env.episode_actions), np.clip(mu, 0.0, 1.0), atol=1e-6)

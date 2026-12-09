@@ -23,6 +23,46 @@ the package, today:
 | circularise from 1.2 × v_circ | 676.3 / 673.8 km, e = 0.002, 4802 m/s dV left |
 | launch from the pad | 676.0 / 674.5 km, e = 0.001, first stage dropped (30 t), 2701 m/s dV left |
 
+## Training
+
+```
+pip install -e ".[rl,viz]"
+python -m ksp_sim.rl.train --config configs/circularise.toml --run-dir runs/my-run
+python -m ksp_sim.rl.plot runs/my-run                  # -> runs/my-run/curves.png
+python -m ksp_sim.rl.evaluate runs/my-run --plot       # sigma = 0, 4000 steps, hardest starts
+```
+
+Each run directory holds the resolved config, the commit it ran from, per-epoch metrics, the
+latest weights and periodic checkpoints. A stopped run continues with `--resume`.
+
+**Before a run, write down what you expect** (in the PR, the issue or `private/`), and score it
+afterwards. **Change one variable per comparison**: same seeds, one setting different.
+
+### How long it takes
+
+The network is small and the environment calls it once per simulated second, so this is
+CPU-bound; a GPU does not help (set `CUDA_VISIBLE_DEVICES=""`). On a 2-vCPU machine, early
+epochs take ~17 s; once episodes run their full 1200 steps, about a minute. Reaching the
+notebook's 0.99 reward/step (epoch ~280) is therefore **4–5 hours**. Episodes run one after
+another, so more cores do not shorten it yet.
+
+### Running it somewhere else
+
+Any Linux machine or cloud VM with Python 3.11+:
+
+```
+git clone https://github.com/Lehdermalg/ksp_sim_rl && cd ksp_sim_rl
+python3 -m venv .venv && . .venv/bin/activate && pip install -e ".[rl,viz,test]"
+pytest                                                   # 101 tests, ~10 s
+mkdir -p runs && nohup python -m ksp_sim.rl.train --config configs/circularise.toml \
+      --run-dir runs/repro-01 --seed 1 --env-seed 100000 > runs/repro-01.log 2>&1 &
+tail -f runs/repro-01.log
+```
+
+If the machine stops, start the same command with `--resume` instead of the config. Copy the
+run directory back (`scp -r`, or `gsutil cp -r` on Google Cloud): `runs/` is gitignored on
+purpose; results go into PRs as numbers and plots, not as checkpoints.
+
 ## The package: `ksp_sim/`
 
 | module | what it is |
@@ -31,6 +71,7 @@ the package, today:
 | `controls` | the action space: throttle and pitch rate, both rates rather than setpoints |
 | `reward`, `environment` | episodes, curriculum, observations; any callable `obs -> (mu, value)` can drive it |
 | `baselines` | scripted controllers for circularisation and the full mission |
+| `rl/` | actor-critic network and PPO losses (`model`, the only TensorFlow import), GAE (`advantages`), rollouts, config, and the `train` / `evaluate` / `plot` commands |
 
 ## The original modules
 
