@@ -6,7 +6,8 @@ renders headless and in a notebook alike. The environment records one row per st
 
 Panels:
 - **Trajectory** in km, with the planet, the top of the atmosphere, the target orbit, and the
-  engine-on stretches highlighted. A flight from the pad gets an inset of the launch.
+  engine-on stretches highlighted. A flight from the pad gets a second panel below it: the
+  ascent profile, altitude against distance downrange.
 - **Orbit**: altitude, apoapsis and periapsis against the target and the top of the atmosphere.
 - **Orbit, zoomed**: metres off target, from the start of circularisation.
 - **Attitude** from local vertical and from prograde, in degrees, with the line broken where
@@ -68,30 +69,41 @@ def draw_flight(env, fig):
 
     grid = fig.add_gridspec(2, 3, hspace=0.32, wspace=0.28, width_ratios=(1.35, 1.0, 1.0))
 
-    # ---- trajectory
-    ax = fig.add_subplot(grid[:, 0])
-    ax.add_patch(Circle((0, 0), R * km, color="#6fa8dc", alpha=0.7))
-    ax.add_patch(Circle((0, 0), (R + ATM) * km, fill=False, ec="#6fa8dc", ls=":", lw=1.2,
-                        label=f"top of atmosphere ({ATM * km:.0f} km)"))
-    ax.add_patch(Circle((0, 0), (R + TGT) * km, fill=False, ec="red", ls="--", lw=0.8,
-                        label=f"target ({TGT * km:.0f} km)"))
-    ax.plot(d["x"] * km, d["y"] * km, color="0.3", lw=0.8, label="coasting")
-    ax.plot(d["x"] * km, np.where(on, d["y"], np.nan) * km, color="orangered", lw=2.5, label="engine on")
+    # ---- trajectory, and for a flight from the pad a zoom on the launch below it
+    from_pad = d["alt"][0] < 1.0e3
+
+    def trajectory(ax, keep):
+        ax.add_patch(Circle((0, 0), R * km, color="#6fa8dc", alpha=0.7))
+        ax.add_patch(Circle((0, 0), (R + ATM) * km, fill=False, ec="#6fa8dc", ls=":", lw=1.2,
+                            label=f"top of atmosphere ({ATM * km:.0f} km)"))
+        ax.add_patch(Circle((0, 0), (R + TGT) * km, fill=False, ec="red", ls="--", lw=0.8,
+                            label=f"target ({TGT * km:.0f} km)"))
+        ax.plot(d["x"][keep] * km, d["y"][keep] * km, color="0.3", lw=0.8, label="coasting")
+        ax.plot(d["x"][keep] * km, np.where(on, d["y"], np.nan)[keep] * km, color="orangered",
+                lw=2.5, label="engine on")
+        ax.set_aspect("equal"); ax.set_xlabel("km"); ax.set_ylabel("km")
+
+    ax = fig.add_subplot(grid[0, 0] if from_pad else grid[:, 0])
+    trajectory(ax, slice(None))
     r_max = np.nanmax(np.hypot(d["x"], d["y"]))
     lim = max(min(r_max, 3.0 * (R + TGT)), R + TGT) * km * 1.12
-    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_aspect("equal")
-    ax.set_xlabel("km"); ax.set_ylabel("km"); ax.legend(loc="lower left", fontsize=8)
+    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
+    ax.legend(loc="lower left", fontsize=8)
     ax.set_title(f"Trajectory ({env.terminated_reason})")
-    if d["alt"][0] < 1.0e3:                       # from the pad: show the launch
+    if from_pad:
         first = t <= (t_circ + 60.0 if len(circularise) else t[0] + 300.0)
-        ins = ax.inset_axes([0.56, 0.56, 0.42, 0.42])
-        ins.add_patch(Circle((0, 0), R * km, color="#6fa8dc", alpha=0.7))
-        ins.plot(d["x"][first] * km, d["y"][first] * km, color="0.3", lw=0.8)
-        ins.plot(d["x"][first] * km, np.where(on, d["y"], np.nan)[first] * km, color="orangered", lw=2)
-        xs, ys = d["x"][first] * km, d["y"][first] * km
-        pad = 0.1 * max(np.ptp(xs), np.ptp(ys), 10.0)
-        ins.set_xlim(xs.min() - pad, xs.max() + pad); ins.set_ylim(ys.min() - pad, ys.max() + pad)
-        ins.tick_params(labelsize=7); ins.set_title(f"first {t[first][-1]:.0f} s", fontsize=8, pad=2)
+        angle = np.unwrap(np.arctan2(d["y"], d["x"]))
+        downrange = (angle - angle[0]) * R * km              # along the surface
+        launch = fig.add_subplot(grid[1, 0])
+        launch.plot(downrange[first], d["alt"][first] * km, color="0.3", lw=0.8, label="coasting")
+        launch.plot(downrange[first], np.where(on, d["alt"], np.nan)[first] * km, color="orangered",
+                    lw=2.5, label="engine on")
+        launch.axhline(TGT * km, color="red", ls="--", lw=0.8, label=f"target {TGT * km:.0f} km")
+        launch.axhline(ATM * km, color="#3d85c6", ls=":", lw=1.2, label=f"atmosphere {ATM * km:.0f} km")
+        launch.set_xlabel("downrange [km]"); launch.set_ylabel("altitude [km]")
+        launch.set_ylim(0, max(1.15 * TGT * km, np.nanmax(d["alt"][first]) * km * 1.05))
+        launch.grid(alpha=0.3); launch.legend(fontsize=8, loc="lower right")
+        launch.set_title(f"Ascent profile: the first {t[first][-1]:.0f} s")
 
     # ---- orbit
     a1 = fig.add_subplot(grid[0, 1]); shade(a1)

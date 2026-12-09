@@ -72,7 +72,7 @@ class TestFlightFigure(unittest.TestCase):
             fig.savefig(buf, format="png", dpi=40)
             plt.close(fig)
             self.assertGreater(buf.tell(), 0)
-            # trajectory, launch inset (mission only), orbit, zoom, attitude, throttle + 2 twins
+            # trajectory, launch (mission only), orbit, zoom, attitude, throttle + 2 twins
             self.assertGreaterEqual(len(fig.axes), 7)
 
     def test_records_every_step(self):
