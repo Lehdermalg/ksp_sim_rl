@@ -141,6 +141,27 @@ class TestEntryPoints(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(run_dir, "eval-latest.json")))
 
 
+class TestReproducibility(unittest.TestCase):
+    def test_same_seed_same_run(self):
+        """REGRESSION (review of #20): `tf.random.set_seed` does not seed Keras 3's weight
+        initialisers, so every run started from different weights whatever `--seed` said,
+        and no run could be replayed or compared against another on one variable."""
+        quiet = lambda *_: None  # noqa: E731
+        runs = []
+        for _ in range(2):
+            run_dir = tempfile.mkdtemp()
+            train(TrainConfig.load(SMOKE), run_dir, log=quiet)
+            with open(os.path.join(run_dir, "metrics.csv"), newline="") as f:
+                rows = [{k: v for k, v in r.items() if k != "seconds"} for r in csv.DictReader(f)]
+            model = build_model(hidden=TrainConfig.load(SMOKE).hidden, layers=TrainConfig.load(SMOKE).layers)
+            model.load_weights(os.path.join(run_dir, "latest.weights.h5"))
+            runs.append((rows, model.get_weights()))
+        (rows_a, w_a), (rows_b, w_b) = runs
+        self.assertEqual(rows_a, rows_b, "metrics differ between two runs with the same seeds")
+        for a, b in zip(w_a, w_b):
+            np.testing.assert_array_equal(a, b, "trained weights differ between two runs")
+
+
 class Killed(BaseException):
     """Stands in for the process dying (Colab disconnect, preempted VM): not an Exception,
     so nothing in the code under test can catch it."""

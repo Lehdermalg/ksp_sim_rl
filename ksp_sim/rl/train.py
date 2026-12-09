@@ -121,7 +121,9 @@ def train(config: TrainConfig, run_dir: str, resume: bool = False, log=_log) -> 
     metrics_path = os.path.join(run_dir, "metrics.csv")
     latest_path = os.path.join(run_dir, "latest.weights.h5")
 
-    tf.random.set_seed(config.seed)
+    # Seeds Python, NumPy and the backend together. tf.random.set_seed alone does not reach
+    # Keras 3's weight initialisers: every run started from different weights.
+    tf.keras.utils.set_random_seed(config.seed)
     rng = np.random.default_rng(config.seed)
     model = rl_model.build_model(hidden=config.hidden, layers=config.layers)
     optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7,
