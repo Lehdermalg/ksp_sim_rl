@@ -93,6 +93,20 @@ class TestScriptedMission(unittest.TestCase):
         self.assertLess(abs(ship.r_apoapsis - r_target), 500.0, "apoapsis off target [m]")
         self.assertLess(abs(ship.r_periapsis - r_target), 500.0, "periapsis off target [m]")
 
+    def test_mission_at_dt_1(self):
+        """REGRESSION (#22): at dt = 1 the proportional attitude loop kept the vehicle spinning
+        at its rate limit, and the velocity law burned wherever the spin pointed: 36 burns in
+        orbit and 0 m/s left on `main`. With the loop fixed, the velocity law's throttle still
+        overshot the main burn in one 1 s step and needed a second burn: 3 in all. Training
+        runs at dt = 1, so the baseline must fly it."""
+        ship, burns = self._flight(dt=1.0)
+        self.assertFalse(ship.crashed)
+        r_target = KERBIN.radius_m + TARGET_ALT
+        self.assertLessEqual(burns, 2, "correction burns after the periapsis cleared the atmosphere")
+        self.assertLess(abs(ship.r_apoapsis - r_target), 500.0, "apoapsis off target [m]")
+        self.assertLess(abs(ship.r_periapsis - r_target), 500.0, "periapsis off target [m]")
+        self.assertGreater(ship.dv_remaining_mps(KERBIN), 2000.0)
+
     def test_phases_only_advance(self):
         """Regression: an unlatched phase selector relit the engines on a finished orbit."""
         env = Environment(model=None, reinforcement_learning=False, dt=0.5,

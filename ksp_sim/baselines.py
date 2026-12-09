@@ -64,7 +64,12 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float
         return controls_to_action(0.0, rate_demand)
 
     alignment = max(math.cos(error), 0.0) ** 3
-    throttle = float(np.clip(dv * gain, 0.0, 100.0)) * alignment
+    # Never ask one step for more delta-v than is missing. At dt = 1 the gain alone gave 27.8%
+    # for a whole second at the end of the mission's main burn, raised the apoapsis from 75.8
+    # to 83.7 km, and cost a second burn to take it back down (#22).
+    accel_max = ship.current_total_thrust_n / ship.total_mass_kg if ship.total_mass_kg > 0.0 else 0.0
+    step_cap = dv / (accel_max * dt) * 100.0 if accel_max > 0.0 else 100.0
+    throttle = float(np.clip(min(dv * gain, step_cap), 0.0, 100.0)) * alignment
     return controls_to_action(throttle, rate_demand)
 
 
