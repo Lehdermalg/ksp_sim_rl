@@ -1,13 +1,16 @@
 """Scripted controllers: proof that the simulator can fly each task."""
 
+import math
 import unittest
 
 import numpy as np
 
-from ksp_sim.baselines import run_scripted_episode, run_scripted_mission, scripted_mission_action
+from ksp_sim.baselines import (pitch_rate_towards, run_scripted_episode, run_scripted_mission,
+                               scripted_mission_action)
 from ksp_sim.controls import action_to_controls
 from ksp_sim.environment import Environment
-from tests.helpers import KERBIN, R_K, TARGET_ALT
+from ksp_sim.mathutil import wrap_pi
+from tests.helpers import KERBIN, R_K, TARGET_ALT, make_ship
 
 
 class TestScriptedMission(unittest.TestCase):
@@ -46,19 +49,20 @@ class TestScriptedMission(unittest.TestCase):
         env = self._mission()
         self.assertLess(abs(env.ship.current_alt_m - env.target_alt_m) / env.target_alt_m, 0.15)
 
-    FLIGHT = None
+    FLIGHTS = {}
 
-    def _flight(self):
-        """The same mission, stepped here so every step's throttle is seen: the recorded table
-        samples every 5 s and misses 0.5 s burns."""
-        if TestScriptedMission.FLIGHT is None:
+    def _flight(self, dt=0.5):
+        """The same mission for 2500 s, stepped here so every step's throttle is seen: the
+        recorded table samples every 5 s and misses 0.5 s burns."""
+        if dt not in TestScriptedMission.FLIGHTS:
+            steps = int(round(2500.0 / dt))
             env = Environment(model=None, reinforcement_learning=False, going_to_orbit=True,
-                              dt=0.5, max_steps=5000, seed=0)
+                              dt=dt, max_steps=steps, seed=0)
             ship, planet = env.ship, env.planet
             in_orbit, burns, was_on = False, 0, False
-            for _ in range(5000):
+            for _ in range(steps):
                 throttle, pitch_rate = action_to_controls(
-                    scripted_mission_action(ship, planet, env.target_alt_m))
+                    scripted_mission_action(ship, planet, env.target_alt_m, env.dt))
                 in_orbit = in_orbit or (np.isfinite(ship.r_periapsis) and ship.r_periapsis
                                         > planet.radius_m + planet.altitude_cutoff_m)
                 if in_orbit and throttle > 0.0 and not was_on:
@@ -69,8 +73,8 @@ class TestScriptedMission(unittest.TestCase):
                 ship.make_force_iteration(dt=env.dt, planet=planet)
                 if ship.crashed:
                     break
-            TestScriptedMission.FLIGHT = (ship, burns)
-        return TestScriptedMission.FLIGHT
+            TestScriptedMission.FLIGHTS[dt] = (ship, burns)
+        return TestScriptedMission.FLIGHTS[dt]
 
     def test_few_correction_burns_once_in_orbit(self):
         """REGRESSION (#18): after the periapsis cleared the atmosphere, the velocity-matching
@@ -96,7 +100,7 @@ class TestScriptedMission(unittest.TestCase):
         order = {"ascent": 0, "coast": 1, "circularise": 2}
         seen = 0
         for _ in range(400):
-            scripted_mission_action(env.ship, env.planet, env.target_alt_m)
+            scripted_mission_action(env.ship, env.planet, env.target_alt_m, env.dt)
             rank = order[env.ship.mission_phase]
             self.assertGreaterEqual(rank, seen, "mission phase went backwards")
             seen = rank
@@ -126,3 +130,32 @@ class TestScriptedBaseline(unittest.TestCase):
         idle = run_scripted_episode(dt=1.0, max_steps=600, velocity_factor=0.8,
                                     record=False, verbose=False, throttle_override=0.0)
         self.assertGreater(good.episode_cumulated_rewards, 5.0 * idle.episode_cumulated_rewards)
+
+
+class TestAttitudeLoop(unittest.TestCase):
+    """The scripted attitude loop on its own: a 90 degree turn, engines off, so the reaction
+    wheels are all the authority there is."""
+
+    @staticmethod
+    def _turn(ship, dt, turn_deg=90.0, seconds=60.0):
+        ship.throttle = 0.0
+        target = wrap_pi(ship.thrust_angle + math.radians(turn_deg))
+        errors = []
+        for _ in range(int(round(seconds / dt))):
+            ship.command_pitch_rate(pitch_rate_towards(ship, target, dt), dt)
+            errors.append(math.degrees(wrap_pi(ship.thrust_angle - target)))
+        return np.array(errors)
+
+    def test_turn_settles_without_overshoot(self):
+        """REGRESSION (#22): the proportional loop (kp = 2/s) knew neither dt nor the vehicle's
+        authority. The full stack, at 0.35 deg/s^2, passed the target by 33 deg at dt = 0.5 and
+        35 deg at dt = 1 and was still swinging after 120 s. A braking-curve demand stops on it.
+        """
+        vehicles = {"full stack": dict(), "one tank": dict(n_boar=1, n_jumbo=1, n_x200=1)}
+        for name, parts in vehicles.items():
+            for dt in (0.5, 1.0):
+                errors = self._turn(make_ship(**parts), dt)
+                where = f"{name}, dt={dt}"
+                self.assertLess(errors.max(), 1.0, f"passed the target by [deg], {where}")
+                self.assertTrue((np.abs(errors[-int(round(20.0 / dt)):]) < 2.0).all(),
+                                f"not settled within 2 deg over the last 20 s, {where}")
