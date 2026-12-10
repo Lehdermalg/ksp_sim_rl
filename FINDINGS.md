@@ -163,26 +163,49 @@ issues and PRs it links to.
    - 2699–2702 m/s left.
 
    (#22, #25; #33 review)
-4. `observed`: from above target, the velocity law costs 3–7× the Hohmann Δv. From an 85 km
-   circular orbit it drives the periapsis to ~63 km, into the air. Handing over to the trims
-   once the periapsis clears the atmosphere costs the Hohmann amount (16.9 m/s against
-   ≈ 17 m/s). (#21 review, #26 re-review)
+4. `observed` → fixed: from above target, the velocity law costs 1.9–13× the Hohmann Δv
+   (150 km down to 80 km). From an 85 km circular orbit it drives the periapsis to 62.8 km,
+   into the air. The trims now take over once the orbit is bound and the periapsis clears the
+   atmosphere. Circular starts at 80/85/100/120/150 km, dt 1:
+   - before: 16–104 burns, 111/120/143/181/225 m/s, periapsis down to 61.9–62.8 km;
+   - after: 2–4 burns, 8.4/16.9/41.7/73.5/118.7 m/s against Hohmann 8.4/16.8/41.2/72.6/117.3,
+     periapsis never below 74.1 km.
+
+   Starts at a periapsis above circular speed now wait one orbit for a cheaper burn. At 1.10
+   v_circ: 229 m/s, on target at 2648 s, against 250 m/s at 71 s. (#21 review, #26 re-review,
+   #38)
 5. `observed`: the overhead costs propellant, not orbits. On `evaluate`'s hardest starts (dt 1,
    4000 steps, σ 0, `main` at `8dd7d04`), the scripted controller ends with both apsides within
    ±5 km of 75 km:
-   - 8/8 on `evaluate`'s seeds 424242–424249, using 73–253 m/s;
-   - 64/64 on seeds 1000–1063, using 114–358 m/s.
+   - 8/8 on `evaluate`'s seeds 424242–424249, using 73–461 m/s (73–253 m/s as first reported;
+     see link 6);
+   - 64/64 on seeds 1000–1063, using 114–537 m/s (114–358 m/s as first reported). With #38,
+     31–537 m/s and 64/64: 19 episodes changed, all cheaper, 318 m/s saved of 19 184.
 
    This is the scripted bar for Gate 0a (`ROADMAP.md`). Measured by the laptop session and
    reproduced by the cloud session. (#33 review)
 
+6. `observed`: the first reported Δv were `initial dV − dv_remaining_mps`. That undercounts any
+   episode that stages: dropping empty tankage lowers the dry mass, so `dv_remaining_mps` goes
+   up. 23 of the 72 evaluation episodes stage. On seed 424242 the difference says 252.9 m/s;
+   thrust over mass, integrated, says 461.2 m/s. Specific orbital energy rises by
+   0.847 MJ/kg, which needs at least ~370 m/s. The scripted mission spends ~3447 m/s, not
+   2423. The numbers above are integrated thrust. (#38)
+7. `observed`: after #38, 97 % of the scripted Δv on the 72 evaluation episodes is spent before
+   the hand-over, by the velocity law lifting a periapsis that starts in the air (71 of 72
+   starts). An impulsive, drag-free two-burn estimate puts the scripted cost at a median 1.23×
+   and at most 11× (seed 1005, 62.5 km). It is a reference, not a bound: it ignores drag. (#38)
+
 **Lessons**
 - **L3.** Every controller fix was found by sweeping dt and the starting states, not by the
   default case the tests flew. Review sweeps belong in the tests.
+- **L9.** A quantity derived from bookkeeping (`dv_remaining_mps`) is checked against one
+  derived from the physics (integrated thrust, orbital energy) before it becomes a bar. (Link 6)
 
-**Open:** #38, handing over to the trims once the periapsis clears the atmosphere. It also
-matters for #29 and Gate 0a: the scripted bar should not carry a 3–7× overhead in the part it
-controls.
+**Open:**
+- Gate 0a's Δv column measured as integrated thrust, not from `dv_remaining_mps`;
+- the velocity law's phase in the air (link 7). It is now where the scripted bar's overhead
+  is, and #29's Δv comparison inherits it.
 
 ## C3. What does the cheapest ascent look like, and can a learner find a cheaper one? (#7, #29, #30)
 
