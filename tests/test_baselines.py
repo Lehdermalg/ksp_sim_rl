@@ -10,6 +10,7 @@ from ksp_sim.baselines import (pitch_rate_towards, run_scripted_episode, run_scr
 from ksp_sim.controls import action_to_controls
 from ksp_sim.environment import Environment
 from ksp_sim.mathutil import wrap_pi
+from ksp_sim.rl.evaluate import HARDEST, is_on_target
 from tests.helpers import KERBIN, R_K, TARGET_ALT, make_ship
 
 
@@ -183,6 +184,25 @@ class TestScriptedBaseline(unittest.TestCase):
         r_target = R_K + TARGET_ALT
         self.assertLess(abs(ship.r_apoapsis - r_target), 5.0e3, "apoapsis off target [m]")
         self.assertLess(abs(ship.r_periapsis - r_target), 5.0e3, "periapsis off target [m]")
+
+    def test_scripted_controller_is_on_target_from_the_evaluation_starts(self):
+        """Gate 0a's bar is flyable: on `evaluate`'s own start distribution and first seeds, the
+        scripted controller ends with both apsides within 5 km of the target (#36). If this
+        fails, a learned policy cannot be asked to meet the gate either."""
+        for seed in (424242, 424243, 424244):
+            env = Environment(model=None, reinforcement_learning=True, dt=1.0, max_steps=4000,
+                              progress_signal=HARDEST, sigma=0.0, seed=seed)
+            ship, planet = env.ship, env.planet
+            for _ in range(env.max_steps):
+                throttle, rate = action_to_controls(scripted_action(ship, planet, env.target_alt_m, env.dt))
+                ship.throttle = throttle
+                ship.command_pitch_rate(rate, env.dt)
+                ship.make_force_iteration(dt=env.dt, planet=planet)
+                if ship.crashed:
+                    break
+            self.assertTrue(is_on_target(ship, planet, env.target_alt_m),
+                            f"seed {seed}: ra/rp {(ship.r_apoapsis - R_K) / 1e3:.2f}/"
+                            f"{(ship.r_periapsis - R_K) / 1e3:.2f} km")
 
     def test_scripted_controller_beats_doing_nothing(self):
         """The reward must actually prefer the good trajectory."""

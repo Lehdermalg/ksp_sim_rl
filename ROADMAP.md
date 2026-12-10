@@ -47,13 +47,15 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   - **The evaluation is fixed too:** `evaluate`'s defaults, i.e. the hardest start
     distribution, dt 1, 4000 steps, σ 0, and evaluation seeds 424242–424249. Report the Δv
     used next to the count.
-  - **Measurement needed first (#36):** `evaluate`'s `stable_orbit` only checks that the
-    periapsis is above the atmosphere. The gate needs an `on_target` column, with a test.
+  - **Measured by `evaluate`'s `on_target` (#36):** a stable orbit with both apsides within
+    `--band-km` (default 5) of 75 km, counted as `on_target_orbits`. `stable_orbit` only checks
+    that the periapsis is above the atmosphere, and is kept so earlier results stay comparable.
   - **The scripted bar:** on exactly that evaluation (`main` at `8dd7d04`), the scripted
     controller meets the gate: 8/8 within ±5 km, using 73–461 m/s. On seeds 1000–1063 it
     flies 64/64, using 114–537 m/s; with #38, 31–537 m/s. As one stack (#44): 73–449 and
-    31–538 m/s. Δv is integrated thrust: the first report undercounted staging (C2, link 6). So the gate can be flown in this simulator, as
-    CLAUDE.md's Verification rule asks. (Chain C2, links 5–7)
+    31–538 m/s. Δv is integrated thrust: the first report undercounted staging (C2, link 6).
+    So the gate can be flown in this simulator, as CLAUDE.md's Verification rule asks. (Chain
+    C2, links 5–7)
   - **How far off it is:** none of the nine runs so far flies a single orbit inside the band.
     Taper seed 2 flew 8/8 stable orbits at 119–200 km periapsis. That passes `stable_orbit`
     but not this gate, which is right.
@@ -210,6 +212,7 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: Gate 0a's measurement exists: `evaluate` reports `on_target` (#36).
 - 2026-12-10: the vehicle is one stack, as the craft is: nothing is dropped (#44). Gate 0a's
   evaluation starts are unchanged in count (8/8, 64/64); 49 of 72 scripted episodes are
   bit-identical, the rest within 2.6 % in Δv (measured on top of #38).
