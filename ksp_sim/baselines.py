@@ -13,8 +13,7 @@ from ksp_sim.rocket import Rocket
 
 def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float,
                     gain: float = 3.0, radial_gain: float = 0.02, radial_cap_mps: float = 60.0,
-                    deadband_mps: float = 2.0, burn_cone_deg: float = 15.0,
-                    trim_band_m: float = 5.0e3):
+                    deadband_mps: float = 2.0, burn_cone_deg: float = 15.0):
     """Circularisation: a velocity-matching law to get close, apsis trims to finish.
 
     Far from the target orbit, aim for the velocity a circular orbit would have at the
@@ -22,12 +21,17 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float
     Thrust along the resulting delta-v. No apsis logic, no phases, and it works from any
     starting state.
 
-    Once both apsides are within `trim_band_m` of the target, hand over to `trim_action`.
-    The velocity law cannot finish the job cheaply: its radial term asks for 0.02 m/s per
-    metre off target, so on a good orbit the altitude error and the orbit's own radial
-    velocity crossed the dead-band once an orbit and fired a short, mostly radial burn (#18).
-    The default 5 km band is the gap between the 75 km target and the top of the
-    atmosphere, so trimming starts once the periapsis is out of the air.
+    Once the orbit is bound and its periapsis is above the atmosphere, hand over to
+    `trim_action`, however far the apsides are from target. The velocity law cannot finish
+    the job cheaply: its radial term asks for 0.02 m/s per metre off target, so on a good
+    orbit the altitude error and the orbit's own radial velocity crossed the dead-band once an
+    orbit and fired a short, mostly radial burn (#18). Nor can it change an orbit that is out
+    of the air cheaply or safely. The hand-over used to wait until both apsides were within
+    5 km of target; from an 85 km circular orbit the velocity law first took the periapsis
+    down to 62.8 km, into the atmosphere, and spent 120 m/s in 22 burns where two burns at the
+    apsides cost 16.8 m/s (#38). An impulsive burn at an apsis leaves the periapsis no lower
+    than the lower of itself and the target, so with the target above the atmosphere it stays
+    out of the air; with finite burns it stayed above 74.1 km from those circular starts.
     """
     r_vec = ship.position_m - planet.position_m
     r = float(np.linalg.norm(r_vec))
@@ -35,8 +39,7 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float
         return controls_to_action(0.0, 0.0)
 
     r_target = planet.radius_m + target_alt_m
-    if (np.isfinite(ship.r_apoapsis) and abs(ship.r_apoapsis - r_target) < trim_band_m
-            and abs(ship.r_periapsis - r_target) < trim_band_m):
+    if np.isfinite(ship.r_apoapsis) and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m:
         return trim_action(ship, planet, r_target, dt)
 
     v_r, v_t = float(ship.velocity_r_fi_mps[0]), float(ship.velocity_r_fi_mps[1])
@@ -88,6 +91,12 @@ def trim_action(ship: Rocket, planet: Planet, r_target: float, dt: float,
     close to circular, a small burn made a little off the apsis moves the line of apsides by
     degrees; gating every step on the window turned one trim into a dozen pulses. The
     throttle spreads the delta-v over about `spread_s`, whatever the time step.
+
+    A burn missed because the vehicle was still turning waits for the next pass of that apsis:
+    since #38 the trims take over far from target, and from the periapsis of a 434 x 75 km
+    orbit, pointing prograde, that costs one orbit (2648 s instead of the velocity law's 71 s)
+    for 8 % less delta-v. Widening the window does not help: `dv_at` takes the current point
+    as the apsis, and at 10 degrees the 120 km circular start cost 110 m/s instead of 74.
 
     The latch is `ship.throttle > 0`, so it also sees a burn the velocity law was making at the
     hand-over. That burn continues only if it already points within `cone_deg` of prograde or

@@ -50,9 +50,10 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   - **Measurement needed first (#36):** `evaluate`'s `stable_orbit` only checks that the
     periapsis is above the atmosphere. The gate needs an `on_target` column, with a test.
   - **The scripted bar:** on exactly that evaluation (`main` at `8dd7d04`), the scripted
-    controller meets the gate: 8/8 within ±5 km, using 73–253 m/s. On seeds 1000–1063 it
-    flies 64/64, using 114–358 m/s. So the gate can be flown in this simulator, as CLAUDE.md's
-    Verification rule asks. (Chain C2, link 5)
+    controller meets the gate: 8/8 within ±5 km, using 73–461 m/s. On seeds 1000–1063 it
+    flies 64/64, using 114–537 m/s; with #38, 31–537 m/s. Δv is integrated thrust: the first
+    report undercounted staging (C2, link 6). So the gate can be flown in this simulator, as
+    CLAUDE.md's Verification rule asks. (Chain C2, links 5–7)
   - **How far off it is:** none of the nine runs so far flies a single orbit inside the band.
     Taper seed 2 flew 8/8 stable orbits at 119–200 km periapsis. That passes `stable_orbit`
     but not this gate, which is right.
@@ -207,6 +208,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: Gate 0a's scripted bar re-measured: Δv as integrated thrust, and the trims take
+  over once the periapsis is out of the air (#38).
 - 2026-12-10: after the laptop session's second review:
   - Gate 0a names its whole evaluation and the scripted bar;
   - gates B, 3 and 4 name their measure and threshold before the runs;

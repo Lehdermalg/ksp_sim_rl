@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from ksp_sim.baselines import (pitch_rate_towards, run_scripted_episode, run_scripted_mission,
-                               scripted_mission_action)
+                               scripted_action, scripted_mission_action)
 from ksp_sim.controls import action_to_controls
 from ksp_sim.environment import Environment
 from ksp_sim.mathutil import wrap_pi
@@ -125,9 +125,14 @@ class TestScriptedMission(unittest.TestCase):
 
 class TestScriptedBaseline(unittest.TestCase):
     def test_scripted_controller_reaches_orbit(self):
-        """If this fails, the bug is in the simulator, not in the learning."""
+        """If this fails, the bug is in the simulator, not in the learning.
+
+        4000 steps, `evaluate`'s episode length. The 1.10 start is the periapsis of a 434 x 75 km
+        orbit. Since #38 it is flown by the apsis trims, which turn to retrograde too late for
+        that periapsis and burn at the next one: on target at t = 2648 s for 229 m/s. The
+        velocity law took 71 s and 250 m/s."""
         for vf in (0.80, 0.95, 1.10):
-            env = run_scripted_episode(dt=1.0, max_steps=900, velocity_factor=vf,
+            env = run_scripted_episode(dt=1.0, max_steps=4000, velocity_factor=vf,
                                        record=False, verbose=False)
             ship = env.ship
             self.assertFalse(ship.crashed, f"v_factor={vf}")
@@ -136,6 +141,37 @@ class TestScriptedBaseline(unittest.TestCase):
                 abs(ship.semi_major_axis_m - (R_K + TARGET_ALT)) / (R_K + TARGET_ALT), 0.02, f"v_factor={vf}"
             )
             self.assertGreater(ship.r_periapsis, R_K + 0.9 * TARGET_ALT, f"v_factor={vf}")
+
+    def test_lowers_an_orbit_for_the_hohmann_cost_without_entering_the_air(self):
+        """REGRESSION (#38): from an 85 km circular orbit the velocity law handed over to the
+        apsis trims only inside the 5 km band. Before that it took the periapsis down to 62.8 km,
+        into the atmosphere, and spent 120 m/s in 22 burns. Lowering a circular orbit from 85 to
+        75 km costs 16.8 m/s in two burns (Hohmann)."""
+        env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=4000, seed=0)
+        ship, planet = env.ship, env.planet
+        alt = 85.0e3
+        ship.position_m = np.array([R_K + alt, 0.0])
+        ship.velocity_mps = np.array([0.0, planet.orbital_velocity_mps(altitude_m=alt)])
+        ship.calculate_properties(planet=planet)
+        ship.calculate_ra_rp(planet=planet)
+        burns, was_on, min_rp, dv = 0, False, ship.r_periapsis, 0.0
+        for _ in range(env.max_steps):
+            throttle, rate = action_to_controls(scripted_action(ship, planet, env.target_alt_m, env.dt))
+            burns += throttle > 0.0 and not was_on
+            was_on = throttle > 0.0
+            ship.throttle = throttle
+            ship.command_pitch_rate(rate, env.dt)
+            mass = ship.total_mass_kg
+            ship.make_force_iteration(dt=env.dt, planet=planet)
+            dv += ship.current_throttled_thrust_n / (0.5 * (mass + ship.total_mass_kg)) * env.dt
+            min_rp = min(min_rp, ship.r_periapsis)
+            self.assertFalse(ship.crashed)
+        self.assertGreater(min_rp, R_K + planet.altitude_cutoff_m, "periapsis entered the atmosphere")
+        self.assertLessEqual(burns, 4)
+        self.assertLess(dv, 25.0, "delta-v spent [m/s]")
+        r_target = R_K + TARGET_ALT
+        self.assertLess(abs(ship.r_apoapsis - r_target), 5.0e3, "apoapsis off target [m]")
+        self.assertLess(abs(ship.r_periapsis - r_target), 5.0e3, "periapsis off target [m]")
 
     def test_scripted_controller_beats_doing_nothing(self):
         """The reward must actually prefer the good trajectory."""
