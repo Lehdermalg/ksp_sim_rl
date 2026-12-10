@@ -3,6 +3,7 @@
 A 2-D Kerbal-style orbital simulator and a reinforcement-learning agent that flies a fixed
 vehicle to put its payload into low Kerbin orbit. Core adapted from the rokan starter kit
 (`repo-template/CLAUDE.md`), sized for a long-running project rather than a hackathon.
+The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROADMAP.md`.
 
 ## Branches and merging
 - `main` is the integration branch. One person, the integrator (the repository owner), merges
