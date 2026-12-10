@@ -31,7 +31,9 @@ from copy import deepcopy
 from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu
 from ksp_sim.parts import FuelTank, RocketMotor, engine_boar, ft_Jumbo_64, ft_x200_32
 
-PAYLOAD_KG = 10.0e3       # payload and structure: one point mass on the stack
+# The payload is a 10 t ship that flies on from low orbit; the craft then returns and makes an
+# assisted landing, which is what its remaining propellant is for (owner, #44). One point mass.
+PAYLOAD_KG = 10.0e3
 TANK_UNITS_PER_7_5_M = 6400.0
 BELL_HEIGHT_M = 1.5
 NOSE_CONE_HEIGHT_M = 2.5  # drawn only: the model has no nose cones (#44)
