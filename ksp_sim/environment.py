@@ -291,8 +291,11 @@ class Environment(object):
                 self.terminated_reason = "crashed"
                 break
             if self.ship.current_alt_m > 10.0 * self.target_alt_m:
-                # terminal, without a penalty: past 10x the target altitude the orbital reward is
-                # ~0 for good (#31)
+                # Terminal at value 0, without a penalty, and a deliberate boundary (#31). Out
+                # here the orbital reward is ~0. It stays ~0 for good on an unbound trajectory.
+                # A bound orbit whose apoapsis passes this line would come back, and a burn at
+                # periapsis could still circularise it. For a 75 km target we do not want the
+                # policy out here at all.
                 self.terminated_reason = "escaped"
                 break
         else:
