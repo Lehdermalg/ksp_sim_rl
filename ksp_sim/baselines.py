@@ -11,10 +11,10 @@ from ksp_sim.mathutil import wrap_pi
 from ksp_sim.planet import Planet
 from ksp_sim.rocket import Rocket
 
-def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
+def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float,
                     gain: float = 3.0, radial_gain: float = 0.02, radial_cap_mps: float = 60.0,
-                    deadband_mps: float = 2.0, pitch_kp: float = 2.0,
-                    burn_cone_deg: float = 15.0, trim_band_m: float = 5.0e3):
+                    deadband_mps: float = 2.0, burn_cone_deg: float = 15.0,
+                    trim_band_m: float = 5.0e3):
     """Circularisation: a velocity-matching law to get close, apsis trims to finish.
 
     Far from the target orbit, aim for the velocity a circular orbit would have at the
@@ -37,7 +37,7 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
     r_target = planet.radius_m + target_alt_m
     if (np.isfinite(ship.r_apoapsis) and abs(ship.r_apoapsis - r_target) < trim_band_m
             and abs(ship.r_periapsis - r_target) < trim_band_m):
-        return trim_action(ship, planet, r_target, pitch_kp=pitch_kp)
+        return trim_action(ship, planet, r_target, dt)
 
     v_r, v_t = float(ship.velocity_r_fi_mps[0]), float(ship.velocity_r_fi_mps[1])
 
@@ -52,12 +52,11 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
     # even 1.5% is ~0.5 m/s^2, which quietly destroys a good orbit over a few minutes. Hold
     # prograde instead: a well-defined reference that costs nothing.
     if dv < deadband_mps:
-        return controls_to_action(0.0, pitch_rate_towards(ship, prograde_angle(ship), kp=pitch_kp))
+        return controls_to_action(0.0, pitch_rate_towards(ship, prograde_angle(ship), dt))
 
-    # attitude loop: proportional on the pointing error, output is a RATE demand
     desired_angle = math.atan2(dv_t, dv_r)
     error = wrap_pi(desired_angle - ship.thrust_angle)
-    rate_demand = float(np.clip(pitch_kp * error / max(ship.max_pitch_rate_radps, 1e-9), -1.0, 1.0))
+    rate_demand = pitch_rate_towards(ship, desired_angle, dt)
 
     # Turn first, then burn. Thrusting through a large pointing error wastes propellant in a
     # direction nobody asked for; the cosine taper alone is not a tight enough gate.
@@ -65,13 +64,18 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
         return controls_to_action(0.0, rate_demand)
 
     alignment = max(math.cos(error), 0.0) ** 3
-    throttle = float(np.clip(dv * gain, 0.0, 100.0)) * alignment
+    # Never ask one step for more delta-v than is missing. At dt = 1 the gain alone gave 27.8%
+    # for a whole second at the end of the mission's main burn, raised the apoapsis from 75.8
+    # to 83.7 km, and cost a second burn to take it back down (#22).
+    accel_max = ship.current_total_thrust_n / ship.total_mass_kg if ship.total_mass_kg > 0.0 else 0.0
+    step_cap = dv / (accel_max * dt) * 100.0 if accel_max > 0.0 else 100.0
+    throttle = float(np.clip(min(dv * gain, step_cap), 0.0, 100.0)) * alignment
     return controls_to_action(throttle, rate_demand)
 
 
-def trim_action(ship: Rocket, planet: Planet, r_target: float, window_deg: float = 2.0,
-                start_dv_mps: float = 0.1, stop_dv_mps: float = 0.02, cone_deg: float = 5.0,
-                spread_s: float = 2.0, pitch_kp: float = 2.0):
+def trim_action(ship: Rocket, planet: Planet, r_target: float, dt: float,
+                window_deg: float = 2.0, start_dv_mps: float = 0.1, stop_dv_mps: float = 0.02,
+                cone_deg: float = 5.0, spread_s: float = 2.0):
     """Put a nearly circular orbit on target, one apsis at a time.
 
     Near periapsis, a prograde or retrograde burn sets the apoapsis to `r_target`; near
@@ -112,7 +116,7 @@ def trim_action(ship: Rocket, planet: Planet, r_target: float, window_deg: float
         dv = dv_at(ship.r_apoapsis if ship.velocity_r_fi_mps[0] > 0.0 else ship.r_periapsis)
     prograde = prograde_angle(ship)
     want = prograde if dv >= 0.0 else wrap_pi(prograde + math.pi)
-    rate = pitch_rate_towards(ship, want, kp=pitch_kp)
+    rate = pitch_rate_towards(ship, want, dt)
 
     accel_max = ship.current_total_thrust_n / ship.total_mass_kg if ship.total_mass_kg > 0.0 else 0.0
     pointing_ok = abs(wrap_pi(want - ship.thrust_angle)) < math.radians(cone_deg)
@@ -131,12 +135,42 @@ def prograde_angle(ship: Rocket) -> float:
     return math.atan2(v_t, v_r)
 
 
-def pitch_rate_towards(ship: Rocket, desired_angle: float, kp: float = 2.0) -> float:
+def pitch_rate_towards(ship: Rocket, desired_angle: float, dt: float) -> float:
+    """Normalised rate demand that turns to `desired_angle` as fast as the vehicle can stop.
+
+    The demand is the fastest rate from which the vehicle can still brake to rest at the
+    target, capped so that one step never carries it past the target. It follows
+    `Rocket.command_pitch_rate` step for step: the rate changes by at most a = alpha*dt per
+    step, then the angle moves by the new rate times dt. Braking from rate w then covers
+    w*dt + (w - a)*dt + ... ~ w^2/(2*alpha) + w*dt/2, which gives the braking curve below.
+
+    It replaced a proportional loop, demand = kp * error with kp = 2/s, which knew neither the
+    time step nor the vehicle's authority (#22). With the heavy stack's 0.35 deg/s^2 of wheel
+    authority that loop passed a 90 degree target by 33 degrees and never settled; at dt = 1
+    it kept the mission's vehicle spinning at its rate limit for tens of seconds.
+
+    The authority used is the reaction wheels' alone: it is all the vehicle is sure to keep
+    next step, because cutting the throttle takes the gimbal's share away. A vehicle with no
+    wheels falls back to its current authority.
+    """
     error = wrap_pi(desired_angle - ship.thrust_angle)
-    return float(np.clip(kp * error / max(ship.max_pitch_rate_radps, 1e-9), -1.0, 1.0))
+    max_rate = max(ship.max_pitch_rate_radps, 1e-9)
+    alpha = sure_pitch_accel_radps2(ship)
+    rate = abs(error) / dt
+    if alpha > 0.0:
+        rate = min(rate, alpha * (math.sqrt(0.25 * dt * dt + 2.0 * abs(error) / alpha) - 0.5 * dt))
+    return float(math.copysign(min(rate, max_rate), error) / max_rate)
 
 
-def scripted_mission_action(ship: Rocket, planet: Planet, target_alt_m: float,
+def sure_pitch_accel_radps2(ship: Rocket) -> float:
+    """Angular acceleration the vehicle has whatever the throttle: the reaction wheels'."""
+    inertia = ship.moment_of_inertia_kgm2
+    if ship.reaction_wheel_torque_nm > 0.0 and inertia > 0.0:
+        return ship.reaction_wheel_torque_nm / inertia
+    return ship.max_pitch_accel_radps2
+
+
+def scripted_mission_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float,
                             turn_start_m: float = 1.0e3, turn_end_m: float = 45.0e3,
                             turn_shape: float = 0.6):
     """Full mission from the pad: gravity turn, coast, circularise.
@@ -164,14 +198,14 @@ def scripted_mission_action(ship: Rocket, planet: Planet, target_alt_m: float,
     ship.mission_phase = phase
 
     if phase == "circularise":
-        return scripted_action(ship, planet, target_alt_m)
+        return scripted_action(ship, planet, target_alt_m, dt)
 
     if phase == "ascent":
         f = float(np.clip((alt - turn_start_m) / (turn_end_m - turn_start_m), 0.0, 1.0)) ** turn_shape
         desired = math.radians(90.0) * f
-        return controls_to_action(100.0, pitch_rate_towards(ship, desired))
+        return controls_to_action(100.0, pitch_rate_towards(ship, desired, dt))
 
-    return controls_to_action(0.0, pitch_rate_towards(ship, prograde_angle(ship)))
+    return controls_to_action(0.0, pitch_rate_towards(ship, prograde_angle(ship), dt))
 
 
 def run_scripted_mission(dt: float = 0.5, max_steps: int = 2400, seed: int = 0,
@@ -182,7 +216,7 @@ def run_scripted_mission(dt: float = 0.5, max_steps: int = 2400, seed: int = 0,
     for step in range(max_steps):
         env.step_index = step
         throttle, pitch_rate = action_to_controls(
-            scripted_mission_action(env.ship, env.planet, env.target_alt_m)
+            scripted_mission_action(env.ship, env.planet, env.target_alt_m, env.dt)
         )
         env.ship.throttle = throttle
         env.ship.command_pitch_rate(pitch_rate, env.dt)
@@ -224,7 +258,7 @@ def run_scripted_episode(dt: float = 1.0, max_steps: int = 1500, seed: int = 0,
 
     for step in range(max_steps):
         env.step_index = step
-        action = scripted_action(env.ship, env.planet, env.target_alt_m)
+        action = scripted_action(env.ship, env.planet, env.target_alt_m, env.dt)
         throttle, pitch_rate = action_to_controls(action)
         if throttle_override is not None:
             throttle, pitch_rate = throttle_override, 0.0
