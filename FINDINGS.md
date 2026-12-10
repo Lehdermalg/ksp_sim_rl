@@ -26,15 +26,24 @@ issues and PRs it links to.
 
 ## C1. Why does PPO on the circularisation task fail on most seeds? (#28)
 
-1. `observed`: 6 seeded runs (#20: Euler and Verlet, seeds 1–3, `configs/circularise.toml`).
-   **2 of 6** end with a working policy. There are two failure modes: "engine never lights" and
-   "engine stays on". The training reward does not predict evaluation: training runs 1200 steps,
-   evaluation 4000. (#20, #28)
-2. `observed`: the reproduction reached 0.98 reward per step and flew **0/8** stable orbits. The
-   reward accepts decaying orbits. (#16)
+1. `observed`: 6 seeded runs (#20: Euler and Verlet, seeds 1–3, `configs/circularise.toml`,
+   400 epochs). **2 of 6 hold ≥ 0.95 training reward per step to the end.** In evaluation
+   (8 episodes, hardest starts, 4000 steps, σ 0), those two fly 1/8 stable orbits each, and the
+   other four 0/8. There are two failure modes: "engine never lights" and "engine stays on".
+   The training reward does not predict evaluation: training runs 1200 steps, evaluation 4000.
+   (#20, #28)
+2. `observed`: the epoch-44 checkpoint of `seed=1, env_seed=100000` parks 7 of 8 episodes at
+   ra/rp ≈ 745/646 km radius, a periapsis 46 km up. The throttle is on for the whole second
+   half, and 0/8 count as stable. The reward accepts decaying orbits: by the notebook's own
+   0.994 reward/step, a periapsis as low as ~53 km passes. (#16)
 3. `predicted` → `refuted`: a taper on periapses inside the atmosphere would give ≥ 4/8 stable
-   orbits per seed. Result: 0, 8 and 0 of 8. The failing taper runs escaped with the throttle
-   open. (#27, comment 2026-12-10)
+   orbits per seed. Result: 0, 8 and 0 of 8. Seed 2's eight orbits are stable but at
+   119–200 km periapsis.
+   - The failing taper runs escaped with the throttle open: 8/8 episodes in seed 1, and 4/8 in
+     seed 3, whose other 4 crashed.
+   - Their throttle-on shares in the second half were 1.00 and 0.51.
+   
+   (#27, comment 2026-12-10)
 4. `observed`: the reward's 1/e width is ~213 km in semi-major axis. A trajectory into the ground
    (75/0 km) scores 0.905, and 75/40 km scores 0.979. The colab-era reward was 10× narrower,
    ~21 km, and was widened because the policy could not find it. (#28 comment)
@@ -44,6 +53,20 @@ issues and PRs it links to.
    throttle gradient, and the ratchet makes that permanent.
    **Check:** on the failed runs, see whether curriculum = 1 and σ = floor before the failure,
    and whether the throttle mean sits > 2σ inside a dead-zone. (#28 comment)
+
+   **5a. `supported`, as a precondition only:** `metrics.csv` of nine runs (#20's six, #27's
+   three taper runs; 400 epochs × 16 episodes). Failure = the first 10-epoch mean below 0.5
+   after the run's best 10-epoch mean.
+   - In all 7 runs that fail, the curriculum saturates (≥ 0.998) and σ reaches its floor
+     *before* the failure, 10 to 236 epochs before.
+   - σ reaches the floor exactly one epoch after the curriculum saturates, in every run.
+   - The 2 runs that hold also saturate, at epochs 66 and 48. So saturation is a precondition,
+     not a sufficient cause.
+
+   (#33 review by the laptop session)
+
+   **5b. `hypothesis`, open:** the throttle mean sits more than 2σ inside a dead-zone in the
+   failed runs. It is checked with link 6, since both load the same weights.
 6. `hypothesis`: **escape loophole.** An escape is bootstrapped from the critic, though its
    future reward is ~0, so "engine stays on" can look worthwhile.
    **Check:** V(`final_obs`) on escaped episodes against ~0.5. (#31)
@@ -53,12 +76,16 @@ issues and PRs it links to.
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
   curriculum's speed and the exploration. A reward comparison is then not one variable (link 3
-  was confounded). Drive the curriculum by a fixed skill measure.
+  was confounded).
 - **L2.** A reward wide enough to be found everywhere does not separate success from failure; a
-  narrow one is not found. Use a sum (wide + narrow), not a single width.
+  narrow one is not found.
 
-**Open:** checks 5 and 6; then #28's points 1–3 as one-variable runs on ≥ 3 seeds; then repeat
-link 3.
+**Open:**
+- check 5b, then check 6;
+- then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
+  are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
+  of a wide and a narrow term" (from L2);
+- then repeat link 3.
 
 ## C2. Is the scripted baseline a sound proof of the simulator? (CLAUDE.md, Verification)
 
@@ -67,7 +94,13 @@ link 3.
 2. `observed` → fixed: 11–12 radial correction burns in orbit. Apsis trims give 2 burns, ra/rp
    75.06/74.93 km. (#18, #21)
 3. `observed` → fixed: at dt 1 the attitude loop never settled and the mission ran dry. With a
-   braking curve that knows dt, the mission flies at dt 0.1–2.0 with 2 burns. (#22, #25)
+   braking curve that knows dt, the mission flies at dt 0.1–2.0 with 2 burns. Rechecked on
+   `main` at `8dd7d04`, seed 0, at dt 0.1, 0.2, 0.5, 1.0 and 2.0:
+   - 2 burns in orbit at each dt;
+   - ra/rp 75.04–75.06 / 74.94–74.97 km;
+   - 2699–2702 m/s left.
+
+   (#22, #25; #33 review)
 4. `observed`: from above target, the velocity law costs 3–7× the Hohmann Δv. From an 85 km
    circular orbit it drives the periapsis to ~63 km, into the air. Handing over to the trims
    once the periapsis clears the atmosphere costs the Hohmann amount (16.9 m/s against
@@ -108,8 +141,9 @@ link 3.
   worktree. Set `PYTHONPATH` to the worktree and print `ksp_sim.__file__`. One review sweep ran
   against `main` by mistake and was caught only because the numbers looked like the old
   controller's.
-- **L6.** GitHub closing keywords work inside sentences: "does not close #16" closed #16. Write
-  issue references in PR bodies without closing verbs unless closing is meant.
+- **L6.** GitHub closing keywords work inside sentences: "does not close #16" closed #16 two
+  seconds after #20 merged. It has been reopened. Write issue references in PR bodies without
+  closing verbs unless closing is meant.
 - **L7.** Headless runs that set `MPLBACKEND=Agg` hide backend bugs. Run notebooks with their
   normal backend. (#19 comment)
 - **L8.** Predictions get scored even when they fail. This happened twice so far: #17's burn

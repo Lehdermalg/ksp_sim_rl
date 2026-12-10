@@ -26,8 +26,8 @@ vehicle to put its payload into low Kerbin orbit. Core adapted from the rokan st
 ## Findings
 - `FINDINGS.md` condenses what issues, PRs and runs established, as chains from observation
   to decision. Read it before starting an issue; pick open questions from it.
-- A PR that scores a prediction, checks a hypothesis or fixes an issue updates its chain in
-  the same PR. Refuted links stay. Reviewers check the update.
+- A PR that scores a prediction, checks a hypothesis or fixes an issue updates its chain, if
+  it has one, in the same PR. Refuted links stay. Reviewers check the update.
 - A lesson that holds across two chains becomes a rule in this file.
 
 ## Verification
