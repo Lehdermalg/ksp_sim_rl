@@ -23,6 +23,13 @@ vehicle to put its payload into low Kerbin orbit. Core adapted from the rokan st
   another branch or another tool are reproduced from this repository's own entry points
   before anything builds on them.
 
+## Findings
+- `FINDINGS.md` condenses what issues, PRs and runs established, as chains from observation
+  to decision. Read it before starting an issue; pick open questions from it.
+- A PR that scores a prediction, checks a hypothesis or fixes an issue updates its chain, if
+  it has one, in the same PR. Refuted links stay. Reviewers check the update.
+- A lesson that holds across two chains becomes a rule in this file.
+
 ## Verification
 - The simulator is proven by a scripted controller before any learner is trusted with it. If
   the scripted baseline cannot fly a task, the bug is in the physics, not in the learning.
