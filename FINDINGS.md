@@ -225,7 +225,8 @@ issues and PRs it links to.
      +0.3 %.
 
    This is the scripted bar for Gate 0a (`ROADMAP.md`). Measured by the laptop session and
-   reproduced by the cloud session. (#33 review)
+   reproduced by the cloud session. (#33 review) A test now pins it on `evaluate`'s first three
+   seeds with `is_on_target`, the criterion `evaluate` reports as `on_target` (#36).
 
 6. `observed`: the first reported Δv were `initial dV − dv_remaining_mps`. That undercounts any
    episode that stages: dropping empty tankage lowers the dry mass, so `dv_remaining_mps` goes

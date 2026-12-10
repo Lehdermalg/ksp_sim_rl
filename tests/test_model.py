@@ -1,7 +1,9 @@
 """The actor-critic network, its losses, and the training entry points. Needs TensorFlow
 (`pip install -e ".[rl]"`); skipped without it."""
 
+import contextlib
 import csv
+import io
 import json
 import os
 import tempfile
@@ -17,7 +19,7 @@ from ksp_sim.controls import gaussian_log_prob_np  # noqa: E402
 from ksp_sim.environment import Environment  # noqa: E402
 from ksp_sim.rl import model as rl_model  # noqa: E402
 from ksp_sim.rl.config import TrainConfig  # noqa: E402
-from ksp_sim.rl.evaluate import evaluate  # noqa: E402
+from ksp_sim.rl.evaluate import evaluate, main as evaluate_main  # noqa: E402
 from ksp_sim.rl.model import build_model, gaussian_log_prob_tf  # noqa: E402
 from ksp_sim.rl.train import train  # noqa: E402
 
@@ -139,6 +141,18 @@ class TestEntryPoints(unittest.TestCase):
             summary = evaluate(run_dir, episodes=2, max_steps=40)
             self.assertEqual(len(summary["per_episode"]), 2)
             self.assertTrue(os.path.exists(os.path.join(run_dir, "eval-latest.json")))
+
+            # on target (#36): per episode and counted, in the JSON and in the printed summary
+            written = json.load(open(os.path.join(run_dir, "eval-latest.json")))
+            self.assertEqual((written["band_km"], written["target_alt_km"]), (5.0, 75.0))
+            self.assertEqual(written["on_target_orbits"], sum(e["on_target"] for e in written["per_episode"]))
+            for e in written["per_episode"]:
+                self.assertIsInstance(e["on_target"], bool)
+                self.assertLessEqual(e["on_target"], e["stable_orbit"])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                evaluate_main([run_dir, "--episodes", "1", "--max-steps", "40", "--band-km", "7"])
+            self.assertIn("on target (both apsides within 7 km of 75 km)", out.getvalue())
 
             # --plot writes the figure: headless, plt.show() alone would show nothing
             try:

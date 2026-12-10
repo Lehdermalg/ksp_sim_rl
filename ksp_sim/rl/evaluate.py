@@ -11,6 +11,8 @@ It answers the questions the training curve cannot:
   and the dV left are reported separately.
 - Does it work across the **hardest** start distribution, not only the one the curriculum
   happened to be on?
+- Is the orbit **on target**, or only stable? Gate 0a (`ROADMAP.md`) needs both apsides within
+  `band_km` of the target altitude; a stable orbit at 150 km is not a success (#36).
 
 Writes `eval-<weights>.json` into the run directory, and with `--plot` the first episode's
 flight figure as `eval-<weights>-episode0.png`.
@@ -44,6 +46,16 @@ def is_stable_orbit(ship, planet) -> bool:
     )
 
 
+def is_on_target(ship, planet, target_alt_m: float, band_m: float = 5.0e3) -> bool:
+    """Gate 0a's criterion (`ROADMAP.md`): a stable orbit with both apsides within `band_m` of
+    the target altitude. `is_stable_orbit` alone also accepts an orbit far above the target:
+    taper seed 2 in #27 flew 8/8 "stable" orbits at 119-200 km periapsis (#36)."""
+    if not is_stable_orbit(ship, planet):
+        return False
+    r_target = planet.radius_m + target_alt_m
+    return bool(abs(ship.r_apoapsis - r_target) <= band_m and abs(ship.r_periapsis - r_target) <= band_m)
+
+
 def save_flight_figure(env, run_dir: str, weights: str) -> str:
     """Write the recorded episode's flight figure into the run directory and return its path.
     Saving makes `--plot` useful headless, where `plt.show()` does nothing; in a notebook the
@@ -65,7 +77,7 @@ def _weights_name(weights: str) -> str:
 
 
 def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: int = 4000,
-             seed: int = 424242, plot: bool = False) -> dict:
+             seed: int = 424242, plot: bool = False, band_km: float = 5.0) -> dict:
     from ksp_sim.rl.model import build_model
 
     config = TrainConfig.load(os.path.join(run_dir, "config.json"))
@@ -97,6 +109,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
             "periapsis_km": round(float(ship.r_periapsis) / 1e3, 2) if math.isfinite(ship.r_periapsis) else None,
             "eccentricity": round(float(ship.eccentricity), 5),
             "stable_orbit": bool(stable),
+            "on_target": is_on_target(ship, planet, env.target_alt_m, band_km * 1e3),
             "dv_left_mps": round(float(ship.dv_remaining_mps(planet)), 1),
             "throttle_on_fraction_second_half": round(float(np.mean(second_half > 0.0)), 4) if len(second_half) else None,
         })
@@ -111,7 +124,10 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         "dt": config.dt,
         "sigma": 0.0,
         "start_distribution": "hardest curriculum level",
+        "target_alt_km": round(float(env.target_alt_m) / 1e3, 3),
+        "band_km": band_km,
         "stable_orbits": sum(e["stable_orbit"] for e in episodes_out),
+        "on_target_orbits": sum(e["on_target"] for e in episodes_out),
         "mean_reward_per_step": round(float(np.mean([e["reward_per_step"] for e in episodes_out])), 4),
         "mean_dv_left_mps": round(float(np.mean([e["dv_left_mps"] for e in episodes_out])), 1),
         "per_episode": episodes_out,
@@ -131,15 +147,21 @@ def main(argv=None) -> int:
     p.add_argument("--episodes", type=int, default=8)
     p.add_argument("--max-steps", type=int, default=4000)
     p.add_argument("--seed", type=int, default=424242)
+    p.add_argument("--band-km", type=float, default=5.0,
+                   help="on target: both apsides within this of the target altitude (Gate 0a: 5)")
     p.add_argument("--plot", action="store_true",
                    help="save the first episode's flight figure into the run dir (needs the viz extra)")
     args = p.parse_args(argv)
-    s = evaluate(args.run_dir, args.weights, args.episodes, args.max_steps, args.seed, args.plot)
+    s = evaluate(args.run_dir, args.weights, args.episodes, args.max_steps, args.seed, args.plot,
+                 args.band_km)
 
-    print(f"{s['stable_orbits']}/{s['episodes']} stable orbits after {s['max_steps']} steps, "
+    print(f"{s['stable_orbits']}/{s['episodes']} stable orbits, {s['on_target_orbits']}/{s['episodes']} "
+          f"on target (both apsides within {s['band_km']:g} km of {s['target_alt_km']:g} km) "
+          f"after {s['max_steps']} steps, "
           f"mean reward/step {s['mean_reward_per_step']}, mean dV left {s['mean_dv_left_mps']} m/s")
     for e in s["per_episode"]:
-        print(f"  start {e['start_velocity_factor']:.3f} v_circ | {e['outcome']:8s} | ra/rp "
+        mark = "on target" if e["on_target"] else ("stable" if e["stable_orbit"] else "-")
+        print(f"  start {e['start_velocity_factor']:.3f} v_circ | {e['outcome']:8s} | {mark:9s} | ra/rp "
               f"{e['apoapsis_km']}/{e['periapsis_km']} km | e {e['eccentricity']:.4f} | dV {e['dv_left_mps']} "
               f"| throttle on {e['throttle_on_fraction_second_half']} of 2nd half")
     if "figure" in s:
