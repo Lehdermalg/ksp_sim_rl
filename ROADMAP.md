@@ -16,8 +16,11 @@ file records where we are going and what we would need to see before taking the 
 - **Change this file by PR**, like code. When a finding changes the plan, the PR links the
   `FINDINGS.md` chain that caused it. Dropped or reordered stages stay listed under *Changes*
   with the reason.
-- **Issues carry a label for their stage or skill**, e.g. `stage-1` or `B3`, so the issue list
-  can be filtered against this file.
+- **Labels and branch names follow the stages:** `stage-N`, `bN` for Track B skills, `k0`/`k1`,
+  `process`. The issue list filters against this file, and a branch name says where its work
+  belongs (CLAUDE.md, Branches and merging).
+- **A met gate is a git tag** (`gate-0a`, …) on the commit it was measured on, so every gate
+  can be reproduced.
 
 ## Layers the end state needs
 The stages build these layers in order of dependence.

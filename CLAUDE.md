@@ -11,6 +11,18 @@ The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROAD
 - Merges go one way: topic branch into `main`. Never merge `main` back into a topic branch;
   rebase the topic branch instead.
 - One branch, one purpose, one issue. A PR names its issue and says how it was verified.
+- **Labels** place issues and PRs on the roadmap (`ROADMAP.md`):
+  - a stage: `stage-0` … `stage-4`;
+  - a skill: `b1` … `b6`;
+  - a side stage: `k0`, `k1`;
+  - or `process`.
+
+  Every issue gets at least one, and its PR carries the same labels.
+- **Branch names start with the issue's most specific label:** `<label>/<kind>-<topic>`, e.g.
+  `b2/reward-escape-terminal`, `stage-1/bridge-latency`, `k0/ksa-spike`. Existing branches keep
+  their names.
+- **Git tags mark gates.** When a roadmap gate is met, the integrator tags the `main` commit it
+  was measured on (`gate-0a`, `gate-1`, …). The tag message links the result.
 
 ## Results
 - Every reported training or evaluation number states its **scope** (task, start
