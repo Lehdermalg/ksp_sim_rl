@@ -160,9 +160,10 @@ issues and PRs it links to.
    `main` at `8dd7d04`, seed 0, at dt 0.1, 0.2, 0.5, 1.0 and 2.0:
    - 2 burns in orbit at each dt;
    - ra/rp 75.04–75.06 / 74.94–74.97 km;
-   - 2699–2702 m/s left.
+   - 2699–2702 m/s left, on the vehicle that dropped 30 t of empty tanks. As one stack (#44):
+     1625 and 1622 m/s at dt 0.5 and 1, still 2 burns, 75.06/74.94 and 75.04/74.95 km.
 
-   (#22, #25; #33 review)
+   (#22, #25; #33 review; #44)
 4. `observed` → fixed: from above target, the velocity law costs 1.9–13× the Hohmann Δv
    (150 km down to 80 km). From an 85 km circular orbit it drives the periapsis to 62.8 km,
    into the air. The trims now take over once the orbit is bound and the periapsis clears the
@@ -181,6 +182,9 @@ issues and PRs it links to.
      see link 6);
    - 64/64 on seeds 1000–1063, using 114–537 m/s (114–358 m/s as first reported). With #38,
      31–537 m/s and 64/64: 19 episodes changed, all cheaper, 318 m/s saved of 19 184.
+   - As one stack (#44), on top of #38: 8/8 using 73–449 m/s and 64/64 using 31–538 m/s. The
+     49 episodes that never staged are bit-identical; the 23 that did changed by −2.6 % to
+     +0.3 %.
 
    This is the scripted bar for Gate 0a (`ROADMAP.md`). Measured by the laptop session and
    reproduced by the cloud session. (#33 review)
@@ -190,7 +194,8 @@ issues and PRs it links to.
    up. 23 of the 72 evaluation episodes stage. On seed 424242 the difference says 252.9 m/s;
    thrust over mass, integrated, says 461.2 m/s. Specific orbital energy rises by
    0.847 MJ/kg, which needs at least ~370 m/s. The scripted mission spends ~3447 m/s, not
-   2423. The numbers above are integrated thrust. (#38)
+   2423. The numbers above are integrated thrust. Since #44 nothing is dropped, so this
+   undercount no longer arises; Δv is still reported as integrated thrust. (#38, #44)
 7. `observed`: after #38, 97 % of the scripted Δv on the 72 evaluation episodes is spent before
    the hand-over, by the velocity law lifting a periapsis that starts in the air (71 of 72
    starts). An impulsive, drag-free two-burn estimate puts the scripted cost at a median 1.23×
@@ -224,10 +229,23 @@ issues and PRs it links to.
    and the in-game schedules ~3600–3750 m/s. (#29)
 4. `observed`: with the current reward, saving 210 m/s is worth less than reaching orbit one
    second earlier, so a cheaper trajectory with a longer coast scores worse. (#30)
+5. `observed` → fixed: the simulated vehicle was not the craft. The v20 notebook, which
+   `ksp_sim` was ported from, dropped the six Jumbo-64s and three X200-32s once empty. The
+   craft is one stack with no decouplers (owner, #44); v18 dropped nothing either. That gave
+   the model 6200 m/s against the craft's 5122 (vacuum Isp, full load). As one stack, the
+   scripted mission (seed 0, dt 0.5 and 1, 2500 s) costs the same, 3443–3446 m/s against
+   3446–3447, and ends with 1622–1625 m/s left instead of 2699–2702. So the ~3450 m/s that
+   link 3 compares stands; the Δv left was 1080 m/s too high. That Δv left is the craft's
+   return and assisted landing after it releases its 10 t payload (owner, #44). Predicted on
+   #44 before the change: mission Δv 3460–3550 m/s (missed: unchanged), Δv left 1550–1700
+   (hit). (#44)
 
 **Lessons**
 - **L4.** "Can RL find something cheaper?" needs a bar from the same simulator: the best
   scripted solution. It also needs a reward in which the saving is worth something.
+- **L10.** A model ported from an earlier version is checked against the owner's description
+  of the real craft, part by part, before it becomes a bar. A drawing made the staging
+  visibly impossible at a glance. (#44, link 5)
 
 **Open:** #29 (baseline), then #30 (reward and horizon), after C1 is stable.
 
