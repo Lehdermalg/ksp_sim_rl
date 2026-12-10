@@ -12,6 +12,7 @@ pip install -e ".[test,viz]"
 pytest                                                  # the simulator test suite, no TensorFlow needed
 python -m ksp_sim.baselines circularise --velocity-factor 0.8 --plot
 python -m ksp_sim.baselines mission --plot              # pad -> 75 km orbit, scripted
+python -m ksp_sim.vehicle --out vehicle.png            # the parts table and a drawing of the stack
 ```
 
 The scripted baselines prove each task is flyable before any learner is trusted with it. From
@@ -77,6 +78,7 @@ purpose; results go into PRs as numbers and plots, not as checkpoints.
 | `planet`, `parts`, `rocket` | the simulator; steering authority comes from the engine gimbal (Twin Boar 1.5°) and reaction wheels over the moment of inertia, so it falls with the throttle and rises as the tanks empty |
 | `controls` | the action space: throttle and pitch rate, both rates rather than setpoints |
 | `reward`, `environment` | episodes, curriculum, observations; any callable `obs -> (mu, value)` can drive it |
+| `vehicle` | the build: three towers of parts, the payload, and a naive drawing to check them against the craft (#44) |
 | `baselines` | scripted controllers for circularisation and the full mission |
 | `rl/` | actor-critic network and PPO losses (`model`, the only TensorFlow import), GAE (`advantages`), rollouts, config, and the `train` / `evaluate` / `plot` commands |
 
