@@ -11,12 +11,10 @@ import numpy as np
 
 from ksp_sim.controls import action_to_controls, gaussian_log_prob_np, sample_action
 from ksp_sim.mathutil import wrap_pi
-from ksp_sim.parts import engine_boar, ft_Jumbo_64, ft_x200_32
 from ksp_sim.planet import Planets
 from ksp_sim.reward import orbital_reward
 from ksp_sim.rocket import Rocket
-
-from copy import deepcopy
+from ksp_sim.vehicle import PAYLOAD_KG, build_stack
 
 
 def curriculum_progress(mean_step_reward, reward_scale: float = 0.8) -> float:
@@ -103,28 +101,9 @@ class Environment(object):
         self.target_alt_m = target_alt_m
         self.target_orbital_vel_mps = self.planet.orbital_velocity_mps(self.target_alt_m)
 
-        # --- vehicle: 3x Twin Boar + 6x Jumbo-64 + 3x X200-32, lifting a 10 t payload to LKO.
-        # Stage numbers set the draw order (highest first) and what gets dropped:
-        #   stage 2  X200-32   drained first, jettisoned when dry
-        #   stage 1  Jumbo-64  drained next,  jettisoned when dry
-        #   stage 0  Twin Boar integrated propellant, never dropped (it is the engine)
-        # This assumes crossfeed into the engine cluster, which is what fuel lines do. If your
-        # actual craft stages differently, change the `stage` values here to match; nothing
-        # else depends on the layout.
-        engines = [deepcopy(engine_boar) for _ in range(3)]
-        for e in engines:
-            e.stage, e.jettison_when_empty = 0, False
-
-        jumbos = [deepcopy(ft_Jumbo_64) for _ in range(6)]
-        for t in jumbos:
-            t.stage, t.jettison_when_empty = 1, True
-
-        x200s = [deepcopy(ft_x200_32) for _ in range(3)]
-        for t in x200s:
-            t.stage, t.jettison_when_empty = 2, True
-
-        part_list = engines + jumbos + x200s
-        cross_section_list = list(engines)  # only the three engine stacks face the airflow
+        # --- vehicle: 3 towers of Twin Boar + 2x Jumbo-64 + X200-32, lifting a 10 t payload to
+        # LKO. Parts, stages and what gets dropped are in `ksp_sim.vehicle.build_stack`.
+        self.towers, part_list, cross_section_list = build_stack()
 
         if self.going_to_orbit:
             # on the pad: at rest, engines off, pointing straight up
@@ -139,7 +118,7 @@ class Environment(object):
             velocity_mps = np.array([0.0, v0])
 
         self.ship = Rocket(
-            mass_kg=10.0e3,
+            mass_kg=PAYLOAD_KG,
             cross_section_list=cross_section_list,
             part_list=part_list,
             position_m=position_m,

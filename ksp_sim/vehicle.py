@@ -1,0 +1,219 @@
+"""The vehicle: what it is built from, how its parts stand, and a drawing to check both (#44).
+
+The simulator treats the vehicle as a list of parts plus a point mass. It has no geometry
+except a diameter per part, the parts facing the airflow (`cross_section_list`), and a rod
+length for the moment of inertia (`Rocket.vehicle_length_m`). `build_stack` adds the one
+thing a person needs to recognise the craft: which parts stand on which, as towers listed
+bottom to top. The physics does not read the towers.
+
+The drawing is naive on purpose:
+- a tank's height is proportional to its propellant capacity, 7.5 m per 6400 units, so a
+  Jumbo-64 is 7.5 m and an X200-32 3.75 m;
+- the Twin Boar's integrated tank is drawn the same way, with its two bells below;
+- parts the model does not have (nose cones) and the payload, which is a point mass with no
+  position, are drawn dashed and labelled as such.
+
+Hatched parts are dropped when their stage is empty. Which parts the model drops, what it
+leaves out, and the order of the tanks in each tower are what #44 asks the owner to check.
+
+`python -m ksp_sim.vehicle` prints the parts table; `--out FILE.png` also draws it (needs the
+viz extra). `draw_vehicle` draws on a figure it is given and never touches pyplot or the
+backend, like `flightplot.draw_flight`.
+"""
+
+import math
+from copy import deepcopy
+
+from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu
+from ksp_sim.parts import FuelTank, RocketMotor, engine_boar, ft_Jumbo_64, ft_x200_32
+
+PAYLOAD_KG = 10.0e3       # payload and structure: one point mass on the stack
+TANK_UNITS_PER_7_5_M = 6400.0
+BELL_HEIGHT_M = 1.5
+NOSE_CONE_HEIGHT_M = 2.5  # drawn only: the model has no nose cones (#44)
+
+
+def build_stack():
+    """Three towers, each a Twin Boar with two Jumbo-64s and an X200-32 above it.
+
+    Returns `(towers, part_list, cross_section_list)`. Each tower lists its parts bottom to
+    top; `part_list` holds the same objects, in the order the simulator has always used
+    (engines, then Jumbo-64s, then X200-32s), so building through here changes no number.
+
+    Stage numbers set the draw order (highest first) and what gets dropped:
+      stage 2  X200-32   drained first, jettisoned when dry
+      stage 1  Jumbo-64  drained next,  jettisoned when dry
+      stage 0  Twin Boar integrated propellant, never dropped (it is the engine)
+    This came with the v20 notebook; v18 drew from every tank in proportion and dropped
+    nothing. The owner's craft is one stack (#44). The order of the tanks in a tower is
+    assumed.
+    """
+    engines = [deepcopy(engine_boar) for _ in range(3)]
+    for e in engines:
+        e.stage, e.jettison_when_empty = 0, False
+
+    jumbos = [deepcopy(ft_Jumbo_64) for _ in range(6)]
+    for t in jumbos:
+        t.stage, t.jettison_when_empty = 1, True
+
+    x200s = [deepcopy(ft_x200_32) for _ in range(3)]
+    for t in x200s:
+        t.stage, t.jettison_when_empty = 2, True
+
+    towers = [[engines[k], jumbos[2 * k], jumbos[2 * k + 1], x200s[k]] for k in range(3)]
+    part_list = engines + jumbos + x200s
+    cross_section_list = list(engines)  # only the three engine stacks face the airflow
+    return towers, part_list, cross_section_list
+
+
+def propellant_capacity_kg(part) -> float:
+    if not isinstance(part, FuelTank):
+        return 0.0
+    return part.lf_u_cap * liquid_fuel_density_kgpu + part.ox_u_cap * oxidizer_density_kgpu
+
+
+def delta_v_mps(parts, payload_kg: float, g0: float, drop: bool) -> float:
+    """Rocket equation over a full load, at the engines' mean vacuum Isp.
+
+    With `drop`, stages burn from the highest number down and parts flagged
+    `jettison_when_empty` leave once their stage is burnt, as `Rocket` flies them. Without it,
+    the whole stack goes to orbit, which is what `Rocket.dv_remaining_mps` assumes.
+    """
+    engines = [p for p in parts if isinstance(p, RocketMotor)]
+    if not engines:
+        return 0.0
+    ve = sum(e.isp_vac for e in engines) / len(engines) * g0
+    mass = payload_kg + sum(p.mass_kg + propellant_capacity_kg(p) for p in parts)
+    if not drop:
+        return ve * math.log(mass / (mass - sum(propellant_capacity_kg(p) for p in parts)))
+    dv = 0.0
+    for stage in sorted({p.stage for p in parts}, reverse=True):
+        in_stage = [p for p in parts if p.stage == stage]
+        burnt = mass - sum(propellant_capacity_kg(p) for p in in_stage)
+        dv += ve * math.log(mass / burnt)
+        mass = burnt - sum(p.mass_kg for p in in_stage if p.jettison_when_empty)
+    return dv
+
+
+def describe(towers, payload_kg: float, vehicle_length_m: float, g0: float) -> str:
+    """The parts table, bottom of a tower first, with totals and delta-v both ways."""
+    parts = [p for tower in towers for p in tower]
+    rows, seen = [], {}
+    for p in towers[0]:
+        n = sum(1 for q in parts if q.name == p.name)
+        if p.name in seen:
+            continue
+        seen[p.name] = True
+        fate = "dropped when empty" if p.jettison_when_empty else "kept"
+        rows.append(f"  {n} x {p.name:<30} dry {p.mass_kg / 1e3:5.1f} t  propellant "
+                    f"{propellant_capacity_kg(p) / 1e3:5.1f} t  stage {p.stage}  {fate}")
+    dry = payload_kg + sum(p.mass_kg for p in parts)
+    wet = dry + sum(propellant_capacity_kg(p) for p in parts)
+    tower_names = " / ".join(p.name.replace("Rockomax ", "").replace(" Fuel Tank", "")
+                             for p in towers[0])
+    return "\n".join(
+        [f"{len(towers)} towers, bottom to top: {tower_names} (tank order assumed)"]
+        + rows
+        + [f"  payload and structure: {payload_kg / 1e3:.1f} t, one point mass",
+           "  not modelled: nose cones",
+           f"  pad {wet / 1e3:.1f} t, dry {dry / 1e3:.1f} t; moment of inertia from a "
+           f"{vehicle_length_m:.0f} m uniform rod",
+           f"  delta-v (vacuum Isp): {delta_v_mps(parts, payload_kg, g0, drop=False):.0f} m/s "
+           f"as one stack, {delta_v_mps(parts, payload_kg, g0, drop=True):.0f} m/s with the "
+           f"drops the model makes"])
+
+
+def _part_height_m(part) -> float:
+    units = getattr(part, "lf_u_cap", 0.0) + getattr(part, "ox_u_cap", 0.0)
+    return max(units / TANK_UNITS_PER_7_5_M * 7.5, 0.5)
+
+
+def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: float):
+    """Draw the towers side by side on `fig`; return the axes."""
+    from matplotlib.patches import Patch, Polygon, Rectangle
+
+    ax = fig.add_subplot(1, 1, 1)
+    stage_colours = {0: "#9fb7d9", 1: "#f2c38f", 2: "#c9e2b3"}
+    top = 0.0
+    for k, tower in enumerate(towers):
+        d = tower[0].size.value
+        x0 = (k - (len(towers) - 1) / 2.0) * d - d / 2.0
+        y = BELL_HEIGHT_M
+        for p in tower:
+            h = _part_height_m(p)
+            ax.add_patch(Rectangle((x0, y), d, h, facecolor=stage_colours.get(p.stage, "#dddddd"),
+                                   edgecolor="black", hatch="//" if p.jettison_when_empty else None,
+                                   label="part"))
+            if isinstance(p, RocketMotor):  # two bells under a Twin Boar
+                for bx in (x0 + 0.15 * d, x0 + 0.55 * d):
+                    ax.add_patch(Polygon([(bx + 0.05 * d, y), (bx + 0.25 * d, y),
+                                          (bx + 0.3 * d, y - BELL_HEIGHT_M), (bx, y - BELL_HEIGHT_M)],
+                                         closed=True, facecolor="#777777", edgecolor="black"))
+            if k == len(towers) - 1:
+                fate = "dropped when empty" if p.jettison_when_empty else "kept"
+                ax.annotate(f"{p.name}\n{p.mass_kg / 1e3:.1f} t dry + {propellant_capacity_kg(p) / 1e3:.0f} t "
+                            f"propellant, stage {p.stage}, {fate}",
+                            (x0 + d, y + h / 2.0), xytext=(x0 + d + 1.0, y + h / 2.0),
+                            va="center", fontsize=7)
+            y += h
+        ax.add_patch(Polygon([(x0, y), (x0 + d, y), (x0 + d / 2.0, y + NOSE_CONE_HEIGHT_M)],
+                             closed=True, fill=False, linestyle="--", edgecolor="#aa0000"))
+        top = max(top, y + NOSE_CONE_HEIGHT_M)
+
+    half_width = len(towers) * towers[0][0].size.value / 2.0
+    ax.annotate("nose cone x3: not in the model", (half_width, top - NOSE_CONE_HEIGHT_M / 2.0),
+                xytext=(half_width + 1.0, top - NOSE_CONE_HEIGHT_M / 2.0), va="center",
+                fontsize=7, color="#aa0000")
+    px = -half_width - 4.5
+    ax.add_patch(Rectangle((px, BELL_HEIGHT_M), 3.0, 3.0, fill=False, linestyle="--", edgecolor="#555555"))
+    ax.text(px + 1.5, BELL_HEIGHT_M + 3.4, f"payload +\nstructure\n{payload_kg / 1e3:.0f} t,\none point\nmass, no\nposition",
+            ha="center", va="bottom", fontsize=7)
+    ax.plot([-half_width - 0.6] * 2, [0.0, vehicle_length_m], color="#444444", linewidth=1)
+    ax.text(-half_width - 0.8, vehicle_length_m, f"{vehicle_length_m:.0f} m: the rod\nthe moment of\n"
+            "inertia assumes", ha="right", va="top", fontsize=7)
+    ax.axhline(0.0, color="#999999", linewidth=0.8)
+
+    parts = [p for tower in towers for p in tower]
+    wet = payload_kg + sum(p.mass_kg + propellant_capacity_kg(p) for p in parts)
+    ax.set_title(f"Vehicle as ksp_sim builds it: {wet / 1e3:.1f} t on the pad, "
+                 f"{delta_v_mps(parts, payload_kg, g0, drop=False):.0f} m/s as one stack, "
+                 f"{delta_v_mps(parts, payload_kg, g0, drop=True):.0f} m/s with its drops\n"
+                 "naive: tank height from propellant capacity, tank order assumed (#44)", fontsize=9)
+    ax.legend(handles=[Patch(facecolor="white", edgecolor="black", hatch="//", label="dropped when empty"),
+                       Patch(facecolor="white", edgecolor="#aa0000", linestyle="--", label="not modelled")]
+              + [Patch(facecolor=c, edgecolor="black", label=f"stage {s}") for s, c in sorted(stage_colours.items())],
+              loc="upper left", fontsize=7)
+    ax.set_xlim(-half_width - 9.0, half_width + 20.0)
+    ax.set_ylim(-1.0, max(top, vehicle_length_m) + 2.0)
+    ax.set_aspect("equal")
+    ax.set_xlabel("m")
+    ax.set_ylabel("m")
+    return ax
+
+
+def main(argv=None) -> int:
+    """`python -m ksp_sim.vehicle [--out FILE.png]`: print the vehicle the environment builds,
+    and draw it."""
+    import argparse
+
+    from ksp_sim.environment import Environment
+
+    parser = argparse.ArgumentParser(prog="python -m ksp_sim.vehicle", description=main.__doc__)
+    parser.add_argument("--out", help="write the drawing to this file (needs the viz extra)")
+    args = parser.parse_args(argv)
+
+    env = Environment(model=None, reinforcement_learning=False, going_to_orbit=True, max_steps=1, seed=0)
+    ship = env.ship
+    print(describe(env.towers, ship.mass_kg, ship.vehicle_length_m, env.planet.g))
+    if args.out:
+        from matplotlib.figure import Figure
+
+        fig = Figure(figsize=(9, 8))
+        draw_vehicle(fig, env.towers, ship.mass_kg, ship.vehicle_length_m, env.planet.g)
+        fig.savefig(args.out, dpi=120, bbox_inches="tight")
+        print(f"drawing: {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
