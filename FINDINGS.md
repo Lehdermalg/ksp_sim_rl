@@ -149,7 +149,15 @@ issues and PRs it links to.
      per-seed effect, and three seeds cannot separate it from the spread.
    - **What it means:** the fix did not make escaping more common, and it did not make the
      task solved. The failures after #37 end in crashes with the engine mostly off: "engine
-     never lights" (5b). These three runs are the control arm for #28's changes.
+     never lights" (5b).
+   - **Not the control for #28's changes** (superseding the plan above). All of these runs, and
+     every run before them, flew the vehicle that dropped its empty tanks. #46 made it one
+     stack. The result for link 8 stands, because both sides flew the same vehicle.
+   - **What #46 does to these runs:** their final weights, evaluated on `main` at `b3868fd`
+     against `5b9f7c7`, give the same stable counts (0, 0 and 4 of 8), and 13 of the 24
+     episodes are bit-identical. The other 11 end with 0.2–1.2 km/s less Δv left. In
+     training, a burn now costs more propellant, which the reward's fuel term counts, so a run
+     diverges. A new control arm is needed on the final vehicle (Open).
 
    **5c. `observed`: a failure without saturation** (from link 8's runs). Seed 2's curriculum
    peaks at 0.82 and σ never falls below 0.046, yet the run fails at epoch 77. Before #37, 5a
@@ -165,12 +173,14 @@ issues and PRs it links to.
   narrow one is not found.
 
 **Open:**
+- **first, settle the vehicle:** #44's part 2 (the nose-cone and other masses the model lacks)
+  waits for the craft's numbers. Then run a new control arm once, on the final vehicle:
+  `configs/circularise.toml`, seeds 1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew
+  the staged vehicle and cannot be the control after #46;
 - **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
-  of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against link
-  8's arm (`5b9f7c7`): 2 of 3 fail, 4/24 stable in evaluation. The arm also stands for `main`
-  at `dcaa95a`: seed 3's weights evaluate identically there, all 8 episodes record for record,
-  after #45 moved the vehicle build. 5b makes this the check for
-  "engine never lights"; 5c says it cannot be the whole answer;
+  of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against that
+  new control arm. 5b makes this the check for "engine never lights"; 5c says it cannot be the
+  whole answer;
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
   of a wide and a narrow term" (from L2);
