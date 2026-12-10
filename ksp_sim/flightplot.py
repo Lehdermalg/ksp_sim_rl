@@ -6,12 +6,15 @@ renders headless and in a notebook alike. The environment records one row per st
 
 Panels:
 - **Trajectory** in km, with the planet, the top of the atmosphere, the target orbit, and the
-  engine-on stretches highlighted. A flight from the pad gets a second panel below it: the
+  engine-on stretches highlighted; a one-step burn gets a dot, since a line through a single
+  point draws nothing. A flight from the pad gets a second panel below it: the
   ascent profile, altitude against distance downrange.
 - **Orbit**: altitude, apoapsis and periapsis against the target and the top of the atmosphere.
-- **Orbit, zoomed**: metres off target, from the start of circularisation.
-- **Attitude** from local vertical and from prograde, in degrees, with the line broken where
-  it wraps at +-180 instead of jumping across the axis.
+- **Orbit, zoomed**: metres off target, from the start of circularisation, over +-6 km so
+  that it shows the whole 5 km band the scripted trims act on.
+- **Attitude** from local vertical (-180..180 deg) and from prograde (-90..270 deg, so that
+  holding retrograde is a steady 180 instead of a line flicking between the two edges), with
+  each line broken where it wraps instead of jumping across the axis.
 - **Throttle**, with the eccentricity on a log scale and the delta-v left.
 
 Phases (ascent / coast / circularise) are shaded when the episode has them.
@@ -24,11 +27,25 @@ import numpy as np
 PHASE_COLOURS = (("ascent", "#d9ead3"), ("coast", "#fff2cc"), ("circularise", "#dfe7f5"))
 
 
-def _unwrapped_gaps(deg: np.ndarray) -> np.ndarray:
-    """The angle with NaN where it wraps, so the line breaks instead of crossing the axis."""
-    a = np.asarray(deg, dtype=float).copy()
-    a[1:][np.abs(np.diff(a)) > 180.0] = np.nan
-    return a
+def _break_at_wraps(t: np.ndarray, deg: np.ndarray):
+    """`(t, deg)` with a NaN inserted between two samples wherever the angle wraps, so the line
+    breaks there instead of crossing the axis. Every sample is kept."""
+    t, a = np.asarray(t, dtype=float), np.asarray(deg, dtype=float)
+    wraps = np.flatnonzero(np.abs(np.diff(a)) > 180.0) + 1
+    return (np.insert(t, wraps, 0.5 * (t[wraps - 1] + t[wraps])),
+            np.insert(a, wraps, np.nan))
+
+
+def _from_prograde(deg: np.ndarray) -> np.ndarray:
+    """An off-prograde angle in [-90, 270): retrograde is 180 deg whichever side it is on."""
+    return (np.asarray(deg, dtype=float) + 90.0) % 360.0 - 90.0
+
+
+def _isolated(on: np.ndarray) -> np.ndarray:
+    """Rows where the engine is on but off in both neighbours: one-step burns."""
+    before = np.concatenate(([False], on[:-1]))
+    after = np.concatenate((on[1:], [False]))
+    return on & ~before & ~after
 
 
 def flight_columns(env) -> dict:
@@ -53,6 +70,7 @@ def draw_flight(env, fig):
 
     d = flight_columns(env)
     t, on = d["t"], d["throttle"] > 0.0
+    single = _isolated(on)
     R, ATM, TGT = env.planet.radius_m, env.planet.altitude_cutoff_m, env.target_alt_m
     km = 1e-3
     has_phases = any(p is not None for p in d["phase"])
@@ -72,19 +90,22 @@ def draw_flight(env, fig):
     # ---- trajectory, and for a flight from the pad a zoom on the launch below it
     from_pad = d["alt"][0] < 1.0e3
 
-    def trajectory(ax, keep):
+    def trajectory(ax):
         ax.add_patch(Circle((0, 0), R * km, color="#6fa8dc", alpha=0.7))
         ax.add_patch(Circle((0, 0), (R + ATM) * km, fill=False, ec="#6fa8dc", ls=":", lw=1.2,
                             label=f"top of atmosphere ({ATM * km:.0f} km)"))
         ax.add_patch(Circle((0, 0), (R + TGT) * km, fill=False, ec="red", ls="--", lw=0.8,
                             label=f"target ({TGT * km:.0f} km)"))
-        ax.plot(d["x"][keep] * km, d["y"][keep] * km, color="0.3", lw=0.8, label="coasting")
-        ax.plot(d["x"][keep] * km, np.where(on, d["y"], np.nan)[keep] * km, color="orangered",
-                lw=2.5, label="engine on")
+        ax.plot(d["x"] * km, d["y"] * km, color="0.3", lw=0.8, label="coasting")
+        ax.plot(d["x"] * km, np.where(on, d["y"], np.nan) * km, color="orangered", lw=2.5,
+                label="engine on")
+        if single.any():
+            ax.plot(d["x"][single] * km, d["y"][single] * km, ls="none", marker="o", ms=3,
+                    color="orangered", label="one-step burn")
         ax.set_aspect("equal"); ax.set_xlabel("km"); ax.set_ylabel("km")
 
     ax = fig.add_subplot(grid[0, 0] if from_pad else grid[:, 0])
-    trajectory(ax, slice(None))
+    trajectory(ax)
     r_max = np.nanmax(np.hypot(d["x"], d["y"]))
     lim = max(min(r_max, 3.0 * (R + TGT)), R + TGT) * km * 1.12
     ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim)
@@ -98,6 +119,8 @@ def draw_flight(env, fig):
         launch.plot(downrange[first], d["alt"][first] * km, color="0.3", lw=0.8, label="coasting")
         launch.plot(downrange[first], np.where(on, d["alt"], np.nan)[first] * km, color="orangered",
                     lw=2.5, label="engine on")
+        launch.plot(downrange[first & single], d["alt"][first & single] * km, ls="none",
+                    marker="o", ms=3, color="orangered")
         launch.axhline(TGT * km, color="red", ls="--", lw=0.8, label=f"target {TGT * km:.0f} km")
         launch.axhline(ATM * km, color="#3d85c6", ls=":", lw=1.2, label=f"atmosphere {ATM * km:.0f} km")
         launch.set_xlabel("downrange [km]"); launch.set_ylabel("altitude [km]")
@@ -122,18 +145,20 @@ def draw_flight(env, fig):
     a2.plot(t, d["rp"] - R - TGT, color="orange", label="periapsis − target")
     a2.axhline(ATM - TGT, color="#3d85c6", ls=":", label="atmosphere")
     a2.axhline(0.0, color="red", ls="--", lw=0.8)
-    a2.set_ylim(ATM - TGT - 1000.0, 3000.0); a2.set_xlim(max(t[0], t_circ - 20.0), t[-1])
+    band = max(6000.0, TGT - ATM + 1000.0)   # the trims' 5 km band and the atmosphere
+    a2.set_ylim(-band, band); a2.set_xlim(max(t[0], t_circ - 20.0), t[-1])
     a2.set_ylabel("m from target"); a2.set_title("Orbit, zoomed: metres off target")
     a2.legend(fontsize=8, loc="lower right")
 
     # ---- attitude
     a3 = fig.add_subplot(grid[1, 1], sharex=a1); shade(a3)
-    a3.plot(t, _unwrapped_gaps(d["attitude_deg"]), color="tab:blue", lw=1, label="from local vertical")
-    a3.plot(t, _unwrapped_gaps(d["off_prograde_deg"]), color="tab:green", lw=1, label="from prograde")
+    a3.plot(*_break_at_wraps(t, d["attitude_deg"]), color="tab:blue", lw=1, label="from local vertical")
+    a3.plot(*_break_at_wraps(t, _from_prograde(d["off_prograde_deg"])), color="tab:green", lw=1,
+            label="from prograde (180 = retrograde)")
     a3.yaxis.set_major_locator(MultipleLocator(45)); a3.yaxis.set_minor_locator(MultipleLocator(15))
-    a3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}°")); a3.set_ylim(-185, 185)
+    a3.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.0f}°")); a3.set_ylim(-185, 275)
     a3.grid(which="minor", alpha=0.15)
-    a3.set_title("Thrust axis [°]: lines break at ±180° instead of jumping")
+    a3.set_title("Thrust axis [°]: lines break where they wrap instead of jumping")
     a3.legend(fontsize=8, loc="lower left"); a3.set_xlabel("time [s]")
 
     # ---- throttle, eccentricity, delta-v

@@ -140,6 +140,20 @@ class TestEntryPoints(unittest.TestCase):
             self.assertEqual(len(summary["per_episode"]), 2)
             self.assertTrue(os.path.exists(os.path.join(run_dir, "eval-latest.json")))
 
+            # --plot writes the figure: headless, plt.show() alone would show nothing
+            try:
+                import matplotlib
+            except ImportError:  # the viz extra is optional
+                return
+            backend = matplotlib.get_backend()
+            matplotlib.use("Agg")
+            try:
+                summary = evaluate(run_dir, episodes=1, max_steps=40, plot=True)
+            finally:
+                matplotlib.use(backend)
+            self.assertEqual(summary["figure"], os.path.join(run_dir, "eval-latest-episode0.png"))
+            self.assertGreater(os.path.getsize(summary["figure"]), 0)
+
 
 class TestReproducibility(unittest.TestCase):
     def test_same_seed_same_run(self):
