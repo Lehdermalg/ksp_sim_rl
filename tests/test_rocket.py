@@ -242,8 +242,43 @@ class TestIntegrator(unittest.TestCase):
             ship.make_force_iteration(dt=1.0, planet=KERBIN)
         r1 = float(np.linalg.norm(ship.position_m))
         self.assertFalse(ship.crashed)
-        self.assertLess(abs(r1 - r0) / r0, 5e-3, "semi-implicit Euler drift too large at dt=1")
+        self.assertLess(abs(r1 - r0) / r0, 5e-3, "integrator drift too large at dt=1")
         self.assertLess(ship.eccentricity, 5e-3)
+
+    def test_circular_orbit_looks_circular_at_every_step(self):
+        """REGRESSION (#17): semi-implicit Euler stored the velocity half a step ahead of the
+        position, so a perfectly circular orbit at the training dt = 1 s read as e up to
+        3.4e-3 with a radial velocity of up to 7.75 m/s. Position and velocity must refer to
+        the same instant: the remaining error is O(dt^2)."""
+        ship = make_ship(v_factor=1.0)
+        ship.throttle = 0.0
+        r0 = R_K + TARGET_ALT
+        period_s = 2.0 * math.pi * math.sqrt(r0 ** 3 / MU)
+        e_max = vr_max = 0.0
+        for _ in range(int(period_s) + 1):  # one full orbit at dt = 1
+            ship.make_force_iteration(dt=1.0, planet=KERBIN)
+            e_max = max(e_max, ship.eccentricity)
+            vr_max = max(vr_max, abs(ship.velocity_r_fi_mps[0]))
+        self.assertFalse(ship.crashed)
+        self.assertLess(e_max, 1e-5, "apparent eccentricity of a circular orbit")
+        self.assertLess(vr_max, 0.05, "apparent radial velocity [m/s] of a circular orbit")
+
+    def test_powered_flight_converges_at_second_order(self):
+        """REGRESSION (review of #20): drawing the whole step's propellant before the first
+        half-kick gave both halves the end-of-step mass, a first-order error in the thrust
+        acceleration. A 60 s full-throttle prograde burn at dt = 1 s ended 3.11 m/s away from
+        the same burn at dt = 0.01 s."""
+        def burn(dt):
+            ship = make_ship(v_factor=0.8)
+            ship.throttle = 100.0
+            ship.thrust_angle = math.pi / 2.0
+            for _ in range(int(round(60.0 / dt))):
+                ship.make_force_iteration(dt=dt, planet=KERBIN)
+            self.assertFalse(ship.crashed)
+            return ship.velocity_mps.copy()
+
+        gap = float(np.linalg.norm(burn(1.0) - burn(0.01)))
+        self.assertLess(gap, 0.1, "velocity after a 60 s burn, dt = 1 s against dt = 0.01 s [m/s]")
 
     def test_specific_energy_is_conserved_without_thrust(self):
         # start high enough that the periapsis clears the atmosphere, or drag (correctly)
