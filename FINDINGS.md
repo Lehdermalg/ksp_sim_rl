@@ -167,7 +167,9 @@ issues and PRs it links to.
 **Open:**
 - **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
   of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against link
-  8's arm (`5b9f7c7`): 2 of 3 fail, 4/24 stable in evaluation. 5b makes this the check for
+  8's arm (`5b9f7c7`): 2 of 3 fail, 4/24 stable in evaluation. The arm also stands for `main`
+  at `dcaa95a`: seed 3's weights evaluate identically there, all 8 episodes record for record,
+  after #45 moved the vehicle build. 5b makes this the check for
   "engine never lights"; 5c says it cannot be the whole answer;
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
