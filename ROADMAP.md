@@ -80,7 +80,8 @@ injected failure. Each skill also flies its own task from its whole start set.
 
 ## Stage 1: the bridge to KSP, and calibration
 Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud session.
-- A `ksp_bridge` package that:
+- A `bridge` interface with one backend per game, kRPC for KSP1 first (see Side stage K). A
+  backend:
   - reads the vessel (parts, stages, mass, thrust and Isp per stage, control authority);
   - streams its state at a fixed rate into the same table format `ksp_sim` records;
   - sends throttle and attitude commands.
@@ -93,6 +94,34 @@ Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud 
     simulator within 5 % of each other, or the gap explained and recorded as a finding.
 - **Needs nothing from Stage 0's learning work**, so it can start now. It turns the owner's
   check-it-in-the-game method into a measurement.
+
+## Side stage K: Kitten Space Agency (KSA)
+KSA is RocketWerkz's KSP successor, built with several former KSP developers and modders.
+- **Status:** free, in public pre-alpha since 14 November 2025, on Windows and Linux, and
+  moddable in C#/.NET from the start.
+- **What it simulates:** a simplified real solar system, not the Kerbol system.
+- **What is missing:** aerodynamics and vehicle building are still announced additions.
+- **External control:** community mods already exist (KittenRemoteControl, Kitten Proto-Link),
+  but the game changes between builds and they can fall behind.
+
+**Why it is worth a side stage:**
+- **A second real target tests whether the bridge and the vehicle and body descriptions are
+  general.** If they only fit KSP1, they are not "any rocket".
+- **It is the platform with a future,** where KSP2 has none.
+- **Its Linux build** may suit long unattended runs.
+
+- **K0, now, small:** a spike through an existing KSA mod. Read the vessel state, set the
+  throttle, log a short flight. The aim is to learn what the `bridge` interface must abstract
+  before Stage 1 fixes it to kRPC's shape. Record the result as a finding.
+- **K1, after Gate 1:** a KSA backend for the `bridge`, written as our own mod if the existing
+  ones don't fit. Stage 2's body description then covers KSA's solar system.
+- **Gate K:** the scripted controller from Stage 1 flies an ascent to orbit in KSA through the
+  same `bridge` interface it uses for KSP1, with a calibration report like Gate 1's. Until KSA
+  has aerodynamics, the gate covers vacuum bodies and the calibration notes the gap.
+- **Risks:**
+  - pre-alpha churn: pin a KSA build per run, and record it with the results;
+  - mods breaking between builds;
+  - a different solar system, so everything named "Kerbin" must come from the body description.
 
 ## Stage 2: any vehicle, flown without learning
 - **Vehicle parameterisation:** `ksp_sim` builds its rocket from a description: stages, mass,
@@ -124,7 +153,7 @@ Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud 
 - **3-D:** plane changes, rendezvous, landings. An equatorial launch is close to 2-D, but these
   are not.
 - **Other bodies, atmospheres and mods** (e.g. Realism Overhaul).
-- **KSP2:** not planned. Its development has stalled, and its RPC port is not maintained.
+- **KSP2:** not planned. Its development has stalled, and its RPC port is not maintained. KSA (Side stage K) is the successor target instead.
 
 ## Open questions
 - **Stage 1 tooling:** kRPC directly, or kRPC with MechJeb (KRPC.MechJeb) as a reference autopilot?
@@ -133,6 +162,8 @@ Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud 
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: Side stage K (Kitten Space Agency) added, at the owner's suggestion. Stage 1's
+  bridge became an interface with one backend per game.
 - 2026-12-10: Track B added, at the owner's suggestion: a family of 2-D skill agents (ascent,
   circularisation, landing, nearby and interplanetary transfers, docking) as a cheap testbed for
   decision trees, voting panels and captain/sub-agent designs.
