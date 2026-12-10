@@ -10,11 +10,14 @@ The drawing is naive on purpose:
 - a tank's height is proportional to its propellant capacity, 7.5 m per 6400 units, so a
   Jumbo-64 is 7.5 m and an X200-32 3.75 m;
 - the Twin Boar's integrated tank is drawn the same way, with its two bells below;
-- parts the model does not have (nose cones) and the payload, which is a point mass with no
-  position, are drawn dashed and labelled as such.
+- parts the model does not have (nose cones) are drawn dashed and labelled as such;
+- the payload sits on the middle tower, under that tower's nose cone, as on the craft: a
+  stack of heat shields in the game (owner, #44). In the model it is a point mass with no
+  position, so its height here is nominal.
 
-Hatched parts are dropped when their stage is empty. Which parts the model drops, what it
-leaves out, and the order of the tanks in each tower are what #44 asks the owner to check.
+Hatched parts are dropped when their stage is empty. The craft has no decouplers, and a tank
+could not leave from between a Boar and the tanks above it without the vehicle turning over,
+so these drops are the model's, not the craft's (#44).
 
 `python -m ksp_sim.vehicle` prints the parts table; `--out FILE.png` also draws it (needs the
 viz extra). `draw_vehicle` draws on a figure it is given and never touches pyplot or the
@@ -31,6 +34,8 @@ PAYLOAD_KG = 10.0e3       # payload and structure: one point mass on the stack
 TANK_UNITS_PER_7_5_M = 6400.0
 BELL_HEIGHT_M = 1.5
 NOSE_CONE_HEIGHT_M = 2.5  # drawn only: the model has no nose cones (#44)
+PAYLOAD_TOWER = 1         # the middle tower carries the payload, under its nose cone (#44)
+PAYLOAD_DRAW_HEIGHT_M = 2.0
 
 
 def build_stack():
@@ -45,8 +50,8 @@ def build_stack():
       stage 1  Jumbo-64  drained next,  jettisoned when dry
       stage 0  Twin Boar integrated propellant, never dropped (it is the engine)
     This came with the v20 notebook; v18 drew from every tank in proportion and dropped
-    nothing. The owner's craft is one stack (#44). The order of the tanks in a tower is
-    assumed.
+    nothing. The owner's craft is one stack with no decouplers, the payload on the middle
+    tower (#44). The order of the tanks in a tower is assumed.
     """
     engines = [deepcopy(engine_boar) for _ in range(3)]
     for e in engines:
@@ -156,18 +161,24 @@ def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: fl
                             (x0 + d, y + h / 2.0), xytext=(x0 + d + 1.0, y + h / 2.0),
                             va="center", fontsize=7)
             y += h
+        if k == PAYLOAD_TOWER:
+            ax.add_patch(Rectangle((x0, y), d, PAYLOAD_DRAW_HEIGHT_M, facecolor="#cccccc",
+                                   edgecolor="#555555", linestyle="--", label="payload"))
+            ax.annotate(f"payload, {payload_kg / 1e3:.0f} t: heat shields in the game;\n"
+                        "one point mass in the model, no position",
+                        (x0, y + PAYLOAD_DRAW_HEIGHT_M / 2.0),
+                        xytext=(x0 - 1.0 - (len(towers) // 2) * d, y + PAYLOAD_DRAW_HEIGHT_M / 2.0 + 2.0),
+                        ha="right", va="center", fontsize=7,
+                        arrowprops=dict(arrowstyle="-", color="#555555", linewidth=0.8))
+            y += PAYLOAD_DRAW_HEIGHT_M
         ax.add_patch(Polygon([(x0, y), (x0 + d, y), (x0 + d / 2.0, y + NOSE_CONE_HEIGHT_M)],
                              closed=True, fill=False, linestyle="--", edgecolor="#aa0000"))
         top = max(top, y + NOSE_CONE_HEIGHT_M)
 
     half_width = len(towers) * towers[0][0].size.value / 2.0
-    ax.annotate("nose cone x3: not in the model", (half_width, top - NOSE_CONE_HEIGHT_M / 2.0),
-                xytext=(half_width + 1.0, top - NOSE_CONE_HEIGHT_M / 2.0), va="center",
+    ax.annotate("nose cone x3: not in the model", (half_width, top - NOSE_CONE_HEIGHT_M - 0.5),
+                xytext=(half_width + 1.0, top - NOSE_CONE_HEIGHT_M - 0.5), va="center",
                 fontsize=7, color="#aa0000")
-    px = -half_width - 4.5
-    ax.add_patch(Rectangle((px, BELL_HEIGHT_M), 3.0, 3.0, fill=False, linestyle="--", edgecolor="#555555"))
-    ax.text(px + 1.5, BELL_HEIGHT_M + 3.4, f"payload +\nstructure\n{payload_kg / 1e3:.0f} t,\none point\nmass, no\nposition",
-            ha="center", va="bottom", fontsize=7)
     ax.plot([-half_width - 0.6] * 2, [0.0, vehicle_length_m], color="#444444", linewidth=1)
     ax.text(-half_width - 0.8, vehicle_length_m, f"{vehicle_length_m:.0f} m: the rod\nthe moment of\n"
             "inertia assumes", ha="right", va="top", fontsize=7)
@@ -178,12 +189,13 @@ def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: fl
     ax.set_title(f"Vehicle as ksp_sim builds it: {wet / 1e3:.1f} t on the pad, "
                  f"{delta_v_mps(parts, payload_kg, g0, drop=False):.0f} m/s as one stack, "
                  f"{delta_v_mps(parts, payload_kg, g0, drop=True):.0f} m/s with its drops\n"
-                 "naive: tank height from propellant capacity, tank order assumed (#44)", fontsize=9)
+                 "the craft has no decouplers: the hatched drops are the model's (#44)\n"
+                 "naive: tank height from propellant capacity, tank order assumed", fontsize=9)
     ax.legend(handles=[Patch(facecolor="white", edgecolor="black", hatch="//", label="dropped when empty"),
                        Patch(facecolor="white", edgecolor="#aa0000", linestyle="--", label="not modelled")]
               + [Patch(facecolor=c, edgecolor="black", label=f"stage {s}") for s, c in sorted(stage_colours.items())],
-              loc="upper left", fontsize=7)
-    ax.set_xlim(-half_width - 9.0, half_width + 20.0)
+              loc="lower left", fontsize=7)
+    ax.set_xlim(-half_width - 14.0, half_width + 20.0)
     ax.set_ylim(-1.0, max(top, vehicle_length_m) + 2.0)
     ax.set_aspect("equal")
     ax.set_xlabel("m")

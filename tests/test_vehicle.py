@@ -78,6 +78,10 @@ class TestDrawing(unittest.TestCase):
         self.assertEqual(sum(1 for p in parts if p.get_hatch()), 9)  # 6 Jumbo-64 + 3 X200-32
         texts = " ".join(t.get_text() for t in ax.texts)
         self.assertIn("nose cone x3: not in the model", texts)
+        payload = [p for p in ax.patches if p.get_label() == "payload"]
+        self.assertEqual(len(payload), 1, "the payload is drawn once, on the middle tower")
+        middle = [p for p in parts if abs(p.get_x() + p.get_width() / 2.0) < 1e-9]
+        self.assertAlmostEqual(payload[0].get_y(), max(p.get_y() + p.get_height() for p in middle))
 
     def test_command_line_writes_the_drawing(self):
         with tempfile.TemporaryDirectory() as tmp:
