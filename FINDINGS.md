@@ -112,7 +112,7 @@ issues and PRs it links to.
    (#31, #37 and its reviews; both numbers reproduced independently in review 2)
 7. `hypothesis`, untested: learning rate, KL early stop, value normalisation. Lower priority
    than 5.
-8. `predicted`, written before the run: **#37 alone does not change how often a run turns to
+8. `predicted` → not refuted (scored below): **#37 alone does not change how often a run turns to
    escaping.**
    - **Run:** `configs/circularise.toml` at #37's merge commit, seeds 1–3 (`env_seed` 100000,
      200000, 300000), 400 epochs × 16 episodes.
@@ -130,6 +130,41 @@ issues and PRs it links to.
    - **Next variable:** if "engine stays on" escapes persist, a small escape penalty is the
      next one-variable change.
 
+   **Scored: not refuted.**
+   - **Runs:** `5b9f7c7`, local `runs/l8-s1..3`, each configuration identical to its #20
+     Verlet counterpart.
+   - **Escape share over epochs 100–399:** 0.21, 0.00 and 0.00, so 1 of 3 runs is above 0.2,
+     as before. Seed 1's 0.21 is marginal: it fails at epoch 81 into crashes, escapes in up to
+     0.64 of episodes over epochs 200–274, and returns to crashes after.
+   - **Failures:** 2 of 3 runs never reach 0.95. Seed 1 peaks at 0.875 (epoch 69) and fails at
+     epoch 81; seed 2 peaks at 0.651 (epoch 56) and fails at epoch 77. Seed 3 first reaches
+     0.95 at epoch 282 and holds 0.977 to the end.
+   - **Evaluation** (8 episodes, hardest starts, 4000 steps, σ 0):
+     - seed 1: 0/8 stable, all crash, throttle on ≤ 16 % of the second half;
+     - seed 2: 0/8 stable, 6 crash and 2 decay with the engine off (periapsis 52 and 65 km);
+     - seed 3: 4/8 stable at periapsis 76–108 km, none within ±5 km of 75 km. The other 4
+       coast at periapsis 50–66 km, inside the atmosphere, with the engine off.
+   - **Before #37** (#20's Verlet arm): 0/8, 0/8 and 1/8. That is 1/24 before and 4/24 after,
+     all 4 from one seed. A run diverges from its control from epoch 0, so this is not a
+     per-seed effect, and three seeds cannot separate it from the spread.
+   - **What it means:** the fix did not make escaping more common, and it did not make the
+     task solved. The failures after #37 end in crashes with the engine mostly off: "engine
+     never lights" (5b).
+   - **Not the control for #28's changes** (superseding the plan above). All of these runs, and
+     every run before them, flew the vehicle that dropped its empty tanks. #46 made it one
+     stack. The result for link 8 stands, because both sides flew the same vehicle.
+   - **What #46 does to these runs:** their final weights, evaluated on `main` at `b3868fd`
+     against `5b9f7c7`, give the same stable counts (0, 0 and 4 of 8), and 13 of the 24
+     episodes are bit-identical. The other 11 end with 0.2–1.2 km/s less Δv left. In
+     training, a burn now costs more propellant, which the reward's fuel term counts, so a run
+     diverges. A new control arm is needed on the final vehicle (Open).
+
+   **5c. `observed`: a failure without saturation** (from link 8's runs). Seed 2's curriculum
+   peaks at 0.82 and σ never falls below 0.046, yet the run fails at epoch 77. Before #37, 5a
+   found all 7 failures came after saturation; this one does not. So saturation is not
+   necessary for failure, and a σ floor raised to 0.06 alone (Open) would not have covered
+   this run.
+
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
   curriculum's speed and the exploration. A reward comparison is then not one variable (link 3
@@ -138,11 +173,14 @@ issues and PRs it links to.
   narrow one is not found.
 
 **Open:**
-- run link 8: the control arm at #37's merge commit, seeds 1–3, scored before anything else
-  changes;
+- **first, settle the vehicle:** #44's part 2 (the nose-cone and other masses the model lacks)
+  waits for the craft's numbers. Then run a new control arm once, on the final vehicle:
+  `configs/circularise.toml`, seeds 1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew
+  the staged vehicle and cannot be the control after #46;
 - **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
-  of 0.06, or the curriculum capped at 0.9). Run it on 3 seeds named before training, and score
-  it against link 8's arm. 5b makes this the check for "engine never lights";
+  of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against that
+  new control arm. 5b makes this the check for "engine never lights"; 5c says it cannot be the
+  whole answer;
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
   of a wide and a narrow term" (from L2);
