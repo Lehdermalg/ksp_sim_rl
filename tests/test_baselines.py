@@ -98,14 +98,25 @@ class TestScriptedMission(unittest.TestCase):
         at its rate limit, and the velocity law burned wherever the spin pointed: 36 burns in
         orbit and 0 m/s left on `main`. With the loop fixed, the velocity law's throttle still
         overshot the main burn in one 1 s step and needed a second burn: 3 in all. Training
-        runs at dt = 1, so the baseline must fly it."""
+        runs at dt = 1, so the baseline must fly it.
+
+        Delta-v left: 1622 m/s for the one-stack vehicle (#44). The bound was 2000 m/s while the
+        vehicle dropped 30 t of empty tanks and ended with 2702, 700 m/s of margin; 1200 leaves
+        about 400. The bound guards against running dry, as at 0 m/s left above."""
         ship, burns = self._flight(dt=1.0)
         self.assertFalse(ship.crashed)
         r_target = KERBIN.radius_m + TARGET_ALT
         self.assertLessEqual(burns, 2, "correction burns after the periapsis cleared the atmosphere")
         self.assertLess(abs(ship.r_apoapsis - r_target), 500.0, "apoapsis off target [m]")
         self.assertLess(abs(ship.r_periapsis - r_target), 500.0, "periapsis off target [m]")
-        self.assertGreater(ship.dv_remaining_mps(KERBIN), 2000.0)
+        self.assertGreater(ship.dv_remaining_mps(KERBIN), 1200.0)
+
+    def test_mission_drops_nothing(self):
+        """REGRESSION (#44): the mission dropped 30 t of empty tanks on the way up, which the
+        craft, one stack with no decouplers, cannot do."""
+        ship, _ = self._flight()
+        self.assertFalse(ship.crashed)
+        self.assertEqual(ship.staged_mass_kg, 0.0)
 
     def test_phases_only_advance(self):
         """Regression: an unlatched phase selector relit the engines on a finished orbit."""

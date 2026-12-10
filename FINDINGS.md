@@ -160,9 +160,10 @@ issues and PRs it links to.
    `main` at `8dd7d04`, seed 0, at dt 0.1, 0.2, 0.5, 1.0 and 2.0:
    - 2 burns in orbit at each dt;
    - ra/rp 75.04–75.06 / 74.94–74.97 km;
-   - 2699–2702 m/s left.
+   - 2699–2702 m/s left, on the vehicle that dropped 30 t of empty tanks. As one stack (#44):
+     1625 and 1622 m/s at dt 0.5 and 1, still 2 burns, 75.06/74.94 and 75.04/74.95 km.
 
-   (#22, #25; #33 review)
+   (#22, #25; #33 review; #44)
 4. `observed` → fixed: from above target, the velocity law costs 1.9–13× the Hohmann Δv
    (150 km down to 80 km). From an 85 km circular orbit it drives the periapsis to 62.8 km,
    into the air. The trims now take over once the orbit is bound and the periapsis clears the
@@ -224,10 +225,22 @@ issues and PRs it links to.
    and the in-game schedules ~3600–3750 m/s. (#29)
 4. `observed`: with the current reward, saving 210 m/s is worth less than reaching orbit one
    second earlier, so a cheaper trajectory with a longer coast scores worse. (#30)
+5. `observed` → fixed: the simulated vehicle was not the craft. The v20 notebook, which
+   `ksp_sim` was ported from, dropped the six Jumbo-64s and three X200-32s once empty. The
+   craft is one stack with no decouplers (owner, #44); v18 dropped nothing either. That gave
+   the model 6200 m/s against the craft's 5122 (vacuum Isp, full load). As one stack, the
+   scripted mission (seed 0, dt 0.5 and 1, 2500 s) costs the same, 3443–3446 m/s against
+   3446–3447, and ends with 1622–1625 m/s left instead of 2699–2702. So the ~3450 m/s that
+   link 3 compares stands; the Δv left was 1080 m/s too high. Predicted on
+   #44 before the change: mission Δv 3460–3550 m/s (missed: unchanged), Δv left 1550–1700
+   (hit). (#44)
 
 **Lessons**
 - **L4.** "Can RL find something cheaper?" needs a bar from the same simulator: the best
   scripted solution. It also needs a reward in which the saving is worth something.
+- **L10.** A model ported from an earlier version is checked against the owner's description
+  of the real craft, part by part, before it becomes a bar. A drawing made the staging
+  visibly impossible at a glance. (#44, link 5)
 
 **Open:** #29 (baseline), then #30 (reward and horizon), after C1 is stable.
 

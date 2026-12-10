@@ -64,7 +64,9 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     this gate. (#7, #29, #30; chain C3)
 - **Already met:** the scripted baseline flies both tasks: circularisation as above, and the
   mission from the pad. On `main` at `8dd7d04`, seed 0, the mission flies dt 0.1, 0.2, 0.5, 1.0 and 2.0 with 2 burns in orbit each. It ends at ra/rp
-  75.04–75.06 / 74.94–74.97 km, with 2699–2702 m/s left. (#20, #21, #25; chain C2)
+  75.04–75.06 / 74.94–74.97 km, with 2699–2702 m/s left. That vehicle dropped 30 t of empty
+  tanks the craft keeps; as one stack it ends with 1622–1625 m/s left at dt 1 and 0.5 (#44).
+  (#20, #21, #25; chain C2)
 
 ## Track B: a family of skills in 2-D, a cheap testbed for the mission layer
 The mission layer (Stage 4) composes skills. A decision tree, a voting panel, or a captain
@@ -208,6 +210,9 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: the vehicle is one stack, as the craft is: nothing is dropped (#44). Gate 0a's
+  evaluation starts are unchanged in count (8/8, 64/64); 49 of 72 scripted episodes are
+  bit-identical, the rest within 2.6 % in Δv.
 - 2026-12-10: Gate 0a's scripted bar re-measured: Δv as integrated thrust, and the trims take
   over once the periapsis is out of the air (#38).
 - 2026-12-10: after the laptop session's second review:

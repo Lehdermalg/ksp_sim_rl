@@ -15,9 +15,10 @@ The drawing is naive on purpose:
   stack of heat shields in the game (owner, #44). In the model it is a point mass with no
   position, so its height here is nominal.
 
-Hatched parts are dropped when their stage is empty. The craft has no decouplers, and a tank
-could not leave from between a Boar and the tanks above it without the vehicle turning over,
-so these drops are the model's, not the craft's (#44).
+Parts flagged `jettison_when_empty` would be drawn hatched. The vehicle has none: the craft
+has no decouplers, and a tank could not leave from between a Boar and the tanks above it
+without the vehicle turning over (#44). Until #44 the model dropped the Jumbo-64s and
+X200-32s anyway; that came with the v20 notebook.
 
 `python -m ksp_sim.vehicle` prints the parts table; `--out FILE.png` also draws it (needs the
 viz extra). `draw_vehicle` draws on a figure it is given and never touches pyplot or the
@@ -45,13 +46,15 @@ def build_stack():
     top; `part_list` holds the same objects, in the order the simulator has always used
     (engines, then Jumbo-64s, then X200-32s), so building through here changes no number.
 
-    Stage numbers set the draw order (highest first) and what gets dropped:
-      stage 2  X200-32   drained first, jettisoned when dry
-      stage 1  Jumbo-64  drained next,  jettisoned when dry
-      stage 0  Twin Boar integrated propellant, never dropped (it is the engine)
-    This came with the v20 notebook; v18 drew from every tank in proportion and dropped
-    nothing. The owner's craft is one stack with no decouplers, the payload on the middle
-    tower (#44). The order of the tanks in a tower is assumed.
+    One stack, as the owner's craft is: no decouplers, nothing dropped, the payload on the
+    middle tower (#44). Stage numbers only set the drain order, highest first:
+      stage 2  X200-32   drained first
+      stage 1  Jumbo-64  drained next
+      stage 0  Twin Boar integrated propellant, drained last
+    With nothing dropped the order changes no mass. The v20 notebook, which `ksp_sim` was
+    ported from, also dropped the Jumbo-64s and X200-32s once empty; that gave the vehicle
+    about 1080 m/s it does not have (6200 against 5122 m/s). v18 drew from every tank in
+    proportion. The order of the tanks in a tower is assumed.
     """
     engines = [deepcopy(engine_boar) for _ in range(3)]
     for e in engines:
@@ -59,11 +62,11 @@ def build_stack():
 
     jumbos = [deepcopy(ft_Jumbo_64) for _ in range(6)]
     for t in jumbos:
-        t.stage, t.jettison_when_empty = 1, True
+        t.stage, t.jettison_when_empty = 1, False
 
     x200s = [deepcopy(ft_x200_32) for _ in range(3)]
     for t in x200s:
-        t.stage, t.jettison_when_empty = 2, True
+        t.stage, t.jettison_when_empty = 2, False
 
     towers = [[engines[k], jumbos[2 * k], jumbos[2 * k + 1], x200s[k]] for k in range(3)]
     part_list = engines + jumbos + x200s
@@ -123,9 +126,15 @@ def describe(towers, payload_kg: float, vehicle_length_m: float, g0: float) -> s
            "  not modelled: nose cones",
            f"  pad {wet / 1e3:.1f} t, dry {dry / 1e3:.1f} t; moment of inertia from a "
            f"{vehicle_length_m:.0f} m uniform rod",
-           f"  delta-v (vacuum Isp): {delta_v_mps(parts, payload_kg, g0, drop=False):.0f} m/s "
-           f"as one stack, {delta_v_mps(parts, payload_kg, g0, drop=True):.0f} m/s with the "
-           f"drops the model makes"])
+           f"  delta-v (vacuum Isp): {_delta_v_text(parts, payload_kg, g0)}"])
+
+
+def _delta_v_text(parts, payload_kg: float, g0: float) -> str:
+    one_stack = delta_v_mps(parts, payload_kg, g0, drop=False)
+    if not any(p.jettison_when_empty for p in parts):
+        return f"{one_stack:.0f} m/s, one stack"
+    return (f"{one_stack:.0f} m/s as one stack, {delta_v_mps(parts, payload_kg, g0, drop=True):.0f} "
+            f"m/s with the drops the model makes")
 
 
 def _part_height_m(part) -> float:
@@ -186,14 +195,17 @@ def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: fl
 
     parts = [p for tower in towers for p in tower]
     wet = payload_kg + sum(p.mass_kg + propellant_capacity_kg(p) for p in parts)
+    drops = any(p.jettison_when_empty for p in parts)
     ax.set_title(f"Vehicle as ksp_sim builds it: {wet / 1e3:.1f} t on the pad, "
-                 f"{delta_v_mps(parts, payload_kg, g0, drop=False):.0f} m/s as one stack, "
-                 f"{delta_v_mps(parts, payload_kg, g0, drop=True):.0f} m/s with its drops\n"
-                 "the craft has no decouplers: the hatched drops are the model's (#44)\n"
-                 "naive: tank height from propellant capacity, tank order assumed", fontsize=9)
-    ax.legend(handles=[Patch(facecolor="white", edgecolor="black", hatch="//", label="dropped when empty"),
-                       Patch(facecolor="white", edgecolor="#aa0000", linestyle="--", label="not modelled")]
-              + [Patch(facecolor=c, edgecolor="black", label=f"stage {s}") for s, c in sorted(stage_colours.items())],
+                 f"{_delta_v_text(parts, payload_kg, g0)}\n"
+                 + ("the craft has no decouplers: the hatched drops are the model's (#44)\n" if drops
+                    else "one stack, nothing dropped, as on the craft (#44)\n")
+                 + "naive: tank height from propellant capacity, tank order assumed", fontsize=9)
+    handles = [Patch(facecolor="white", edgecolor="black", hatch="//", label="dropped when empty")] if drops else []
+    ax.legend(handles=handles
+              + [Patch(facecolor="white", edgecolor="#aa0000", linestyle="--", label="not modelled")]
+              + [Patch(facecolor=c, edgecolor="black", label=f"stage {s} (drain order, highest first)")
+                 for s, c in sorted(stage_colours.items())],
               loc="lower left", fontsize=7)
     ax.set_xlim(-half_width - 14.0, half_width + 20.0)
     ax.set_ylim(-1.0, max(top, vehicle_length_m) + 2.0)

@@ -37,6 +37,13 @@ class TestStack(unittest.TestCase):
             self.assertFalse(any(isinstance(p, RocketMotor) for p in tower[1:]))
         self.assertEqual(cross_section_list, [t[0] for t in towers])
 
+    def test_nothing_is_dropped(self):
+        """The craft is one stack with no decouplers: a tank between a Twin Boar and the tanks
+        above it cannot leave without the vehicle turning over (#44). The port from v20 dropped
+        the Jumbo-64s and X200-32s when empty."""
+        _, part_list, _ = build_stack()
+        self.assertFalse([p.name for p in part_list if p.jettison_when_empty])
+
     def test_part_order_is_unchanged(self):
         """The simulator's part order (engines, Jumbo-64s, X200-32s) is kept, so moving the
         build here changes no number."""
@@ -46,12 +53,16 @@ class TestStack(unittest.TestCase):
                          + ["Rockomax X200-32 Fuel Tank"] * 3)
 
     def test_delta_v_as_one_stack_is_what_the_ship_reports(self):
-        """`Rocket.dv_remaining_mps` assumes nothing is dropped; the staged figure is higher by
-        the dropped tankage (#42, #44)."""
+        """`Rocket.dv_remaining_mps` assumes nothing is dropped, which is now the vehicle (#44).
+        The v20 port dropped the Jumbo-64s and X200-32s: about 1080 m/s more than the craft has."""
         env = _env()
         parts = env.ship.part_list
         one_stack = delta_v_mps(parts, env.ship.mass_kg, env.planet.g, drop=False)
         self.assertAlmostEqual(one_stack, env.ship.dv_remaining_mps(env.planet), delta=0.5)
+        self.assertEqual(delta_v_mps(parts, env.ship.mass_kg, env.planet.g, drop=True), one_stack)
+        v20 = [p.jettison_when_empty or p.stage > 0 for p in parts]
+        for p, flag in zip(parts, v20):
+            p.jettison_when_empty = flag
         self.assertGreater(delta_v_mps(parts, env.ship.mass_kg, env.planet.g, drop=True), one_stack + 900.0)
 
     def test_description_totals(self):
@@ -64,7 +75,7 @@ class TestStack(unittest.TestCase):
 
 @unittest.skipIf(matplotlib is None, "needs the viz extra")
 class TestDrawing(unittest.TestCase):
-    def test_draws_every_part_and_hatches_the_dropped_ones(self):
+    def test_draws_every_part_and_hatches_none(self):
         from matplotlib.figure import Figure
 
         from ksp_sim.vehicle import draw_vehicle
@@ -75,7 +86,7 @@ class TestDrawing(unittest.TestCase):
         self.assertEqual(matplotlib.get_backend(), backend, "drawing changed the backend")
         parts = [p for p in ax.patches if p.get_label() == "part"]
         self.assertEqual(len(parts), 12)
-        self.assertEqual(sum(1 for p in parts if p.get_hatch()), 9)  # 6 Jumbo-64 + 3 X200-32
+        self.assertEqual(sum(1 for p in parts if p.get_hatch()), 0, "nothing is dropped (#44)")
         texts = " ".join(t.get_text() for t in ax.texts)
         self.assertIn("nose cone x3: not in the model", texts)
         payload = [p for p in ax.patches if p.get_label() == "payload"]

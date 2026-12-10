@@ -360,8 +360,8 @@ class Rocket(object):
         """Draw propellant from the highest stage number first.
 
         v18 drained every tank proportionally, so no tank ever emptied before the others and
-        nothing could ever be staged away. A launch vehicle carries its dry tankage all the
-        way to orbit under that model, which is not what the build is for.
+        nothing could ever be staged away. Draining by stage lets a vehicle drop a stage once it
+        is dry (`jettison_empty_stages`); the vehicle `ksp_sim` builds drops nothing (#44).
         """
         self.throttled_lf_consumption_u = 0.0
         self.throttled_ox_consumption_u = 0.0
