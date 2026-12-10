@@ -44,8 +44,15 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   ±5 km of 75 km, from the hardest starts.
   - **The bar:** ≥ 6/8 evaluation episodes on **each of 3 seeds named before training**, all
     of them, so a best-of-many selection can't meet it. (#28, #31, #27, #16; chain C1)
-  - **Measurement needed first:** `evaluate`'s `stable_orbit` only checks that the periapsis
-    is above the atmosphere. The gate needs a "within ±5 km" column, with a test.
+  - **The evaluation is fixed too:** `evaluate`'s defaults, i.e. the hardest start
+    distribution, dt 1, 4000 steps, σ 0, and evaluation seeds 424242–424249. Report the Δv
+    used next to the count.
+  - **Measurement needed first (#36):** `evaluate`'s `stable_orbit` only checks that the
+    periapsis is above the atmosphere. The gate needs an `on_target` column, with a test.
+  - **The scripted bar:** on exactly that evaluation (`main` at `8dd7d04`), the scripted
+    controller meets the gate: 8/8 within ±5 km, using 73–253 m/s. On seeds 1000–1063 it
+    flies 64/64, using 114–358 m/s. So the gate can be flown in this simulator, as CLAUDE.md's
+    Verification rule asks. (Chain C2, link 5)
   - **How far off it is:** none of the nine runs so far flies a single orbit inside the band.
     Taper seed 2 flew 8/8 stable orbits at 119–200 km periapsis. That passes `stable_orbit`
     but not this gate, which is right.
@@ -54,8 +61,8 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     the best scripted ascent (#29).
   - X is set once #29 has its number. Beating the baseline is #30's research question, not
     this gate. (#7, #29, #30; chain C3)
-- **Already met:** the scripted baseline flies both tasks. On `main` at `8dd7d04`, seed 0, the
-  mission flies dt 0.1, 0.2, 0.5, 1.0 and 2.0 with 2 burns in orbit each. It ends at ra/rp
+- **Already met:** the scripted baseline flies both tasks: circularisation as above, and the
+  mission from the pad. On `main` at `8dd7d04`, seed 0, the mission flies dt 0.1, 0.2, 0.5, 1.0 and 2.0 with 2 burns in orbit each. It ends at ra/rp
   75.04–75.06 / 74.94–74.97 km, with 2699–2702 m/s left. (#20, #21, #25; chain C2)
 
 ## Track B: a family of skills in 2-D, a cheap testbed for the mission layer
@@ -88,8 +95,12 @@ down per skill makes it testable.
 
 **Gate B:** a composed mission (pad → Kerbin orbit → Mun transfer → landing) is flown in 2-D
 by separate skill agents under at least two mission-layer designs, for example a decision tree
-and a captain with sub-agents. They are compared on success rate, Δv, and how they handle an
-injected failure. Each skill also flies its own task from its whole start set.
+and a captain with sub-agents.
+- **Passing:** each design completes the composed mission in ≥ N/M episodes, on a set of
+  missions and seeds named before the runs. N/M is set when B3 and B4 exist, like 0b's X.
+- **Comparison:** the designs are compared on success rate, Δv, and how they handle an injected
+  failure, with those measures named before the runs.
+- Each skill also flies its own task from its whole start set.
 
 ## Stage 1: the bridge to KSP, and calibration
 Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud session.
@@ -122,7 +133,8 @@ Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud 
 
 ## Side stage K: Kitten Space Agency (KSA)
 KSA is RocketWerkz's KSP successor, built with several former KSP developers and modders.
-- **Status, checked 2026-12-10 (time-sensitive, recheck before relying on it):** free, in public
+- **Status, checked 2026-12-10 (time-sensitive, recheck before relying on it;
+  [press release](https://www.gamespress.com/Kitten-Space-Agency-Celebrates-One-Year-of-Pre-Alpha)):** free, in public
   pre-alpha since 14 November 2025, on Windows and Linux, and
   moddable in C#/.NET from the start.
 - **What it simulates:** a simplified real solar system, not the Kerbol system.
@@ -134,7 +146,9 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **A second real target tests whether the bridge and the vehicle and body descriptions are
   general.** If they only fit KSP1, they are not "any rocket".
 - **It is the platform with a future,** where KSP2 has none.
-- **Its Linux build** may suit long unattended runs.
+- **Its Linux build** might suit long unattended runs. That is only a hope until K0 tries it:
+  native Linux builds started in February 2026 and were then described as untested and rough
+  ([GamingOnLinux](https://www.gamingonlinux.com/2026/02/kerbal-space-program-spiritual-successor-kitten-space-agency-now-providing-linux-builds)).
 
 - **K0, now, small:** a spike through an existing KSA mod. Read the vessel state, set the
   throttle, log a short flight. The aim is to learn what the `bridge` interface must abstract
@@ -163,7 +177,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - Run as ensembles, with disagreement used as an uncertainty signal and the Stage 2 guidance
   as the fallback.
 - **Gate 3:** on vehicles held out from training, the learned layer matches or beats Stage 2
-  on Δv, success rate or robustness, and the claim says which. If it never does, that is a
+  on **a measure named before training** (Δv, success rate or robustness). Choosing the
+  measure after the run is the best-of-many problem Gate 0a closed for seeds. If it never does, that is a
   finding, and Stage 2 stays the controller.
 
 ## Stage 4: the mission layer
@@ -172,14 +187,16 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - Every decision is logged with its reasons, so decisions can be scored afterwards like
   predictions.
 - **Starts from Track B:** the designs that won in 2-D are the ones brought to KSP.
-- **Gate 4:** flies a stated set of missions on new designs with no human input. A failure
-  is either recovered by the fallback or caught as unsafe and aborted.
+- **Gate 4:** flies a set of missions on new designs, named before the runs, with no human
+  input. It completes ≥ N/M of them, with N/M set in advance. Every failure is either recovered
+  by the fallback or caught as unsafe and aborted, never left uncontrolled.
 
 ## Later, and not yet planned
 - **3-D:** plane changes, rendezvous, landings. An equatorial launch is close to 2-D, but these
   are not.
 - **Other bodies, atmospheres and mods** (e.g. Realism Overhaul).
-- **KSP2:** not planned. Its development has stalled, and its RPC port is not maintained. KSA (Side stage K) is the successor target instead.
+- **KSP2:** not planned. Its development has stalled, and its RPC port
+  ([krpc2](https://github.com/krpc/krpc2)) is archived, with nobody actively developing it. KSA (Side stage K) is the successor target instead.
 
 ## Open questions
 - **Stage 1 tooling:** kRPC directly, or kRPC with MechJeb (KRPC.MechJeb) as a reference autopilot?
@@ -190,6 +207,10 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: after the laptop session's second review:
+  - Gate 0a names its whole evaluation and the scripted bar;
+  - gates B, 3 and 4 name their measure and threshold before the runs;
+  - KSA and KSP2 lines sourced.
 - 2026-12-10: after the laptop session's review:
   - gates 0a, 0b and 1 tightened: seeds named before training, a bar for 0b, and "explained" defined;
   - Stage 1 starts by measuring the command loop;

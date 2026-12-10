@@ -18,7 +18,8 @@ The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROAD
   - or `process`.
 
   Every issue gets at least one, and its PR carries the same labels.
-- **Branch names start with the issue's most specific label:** `<label>/<kind>-<topic>`, e.g.
+- **Branch names start with the issue's most specific label**, where a skill label (`bN`) beats
+  a stage label: `<label>/<kind>-<topic>`, e.g.
   `b2/reward-escape-terminal`, `stage-1/bridge-latency`, `k0/ksa-spike`. Existing branches keep
   their names.
 - **Git tags mark gates.** When a roadmap gate is met, the integrator tags the `main` commit it
