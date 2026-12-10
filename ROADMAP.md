@@ -1,0 +1,226 @@
+# Roadmap: from one rocket in 2-D to any rocket in KSP
+
+**Long-term goal:** an agent, or a panel of agents, that flies **any custom-built rocket in
+Kerbal Space Program**, connected to the game through a mod such as kRPC. It reads the vehicle,
+works out what it can do, plans a mission, and flies it with no hand-tuning for that design.
+
+This file is the plan, and it is meant to change. `FINDINGS.md` records what we learned; this
+file records where we are going and what we would need to see before taking the next step.
+
+## How to use it
+- **Each stage is useful on its own**, so stopping after any stage still leaves something that
+  works.
+- **Each stage has a gate**: a measurable result that says it is done, and that is reported
+  with scope, commit, config and seeds (CLAUDE.md, Results). Work on a stage may start before
+  the previous gate is met, where it does not depend on it.
+- **Change this file by PR**, like code. When a finding changes the plan, the PR links the
+  `FINDINGS.md` chain that caused it. Dropped or reordered stages stay listed under *Changes*
+  with the reason.
+- **Labels and branch names follow the stages:** `stage-N`, `bN` for Track B skills, `k0`/`k1`,
+  `process`. The issue list filters against this file, and a branch name says where its work
+  belongs (CLAUDE.md, Branches and merging).
+- **A met gate is a git tag** (`gate-0a`, …) on the commit it was measured on, so every gate
+  can be reproduced.
+
+## Layers the end state needs
+The stages build these layers in order of dependence.
+
+| Layer | Decides | Rate | Built from |
+|---|---|---|---|
+| Mission | what to do: abort or continue, staging, which transfer | seconds to minutes | an agent or a voting panel with kRPC as its tool |
+| Guidance | the trajectory to fly | about 1 Hz | trajectory optimisation, with learned parts where they help |
+| Control | attitude and throttle now | physics rate, ~50 Hz in KSP | feedback control, possibly learned |
+
+**A panel belongs in the mission layer.** Independent judges with a vote, or a rule that they
+must agree, make slow, discrete decisions robust. Their disagreement is an uncertainty signal
+that hands over to a conservative fallback. Averaging continuous controller outputs does not
+work: two good manoeuvres can average to a bad one.
+
+---
+
+## Stage 0: one fixed rocket in the 2-D simulator *(current)*
+The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
+- **Gate 0a, circularisation:** a learned policy flies stable orbits with both apsides within
+  ±5 km of 75 km, from the hardest starts.
+  - **The bar:** ≥ 6/8 evaluation episodes on **each of 3 seeds named before training**, all
+    of them, so a best-of-many selection can't meet it. (#28, #31, #27, #16; chain C1)
+  - **The evaluation is fixed too:** `evaluate`'s defaults, i.e. the hardest start
+    distribution, dt 1, 4000 steps, σ 0, and evaluation seeds 424242–424249. Report the Δv
+    used next to the count.
+  - **Measurement needed first (#36):** `evaluate`'s `stable_orbit` only checks that the
+    periapsis is above the atmosphere. The gate needs an `on_target` column, with a test.
+  - **The scripted bar:** on exactly that evaluation (`main` at `8dd7d04`), the scripted
+    controller meets the gate: 8/8 within ±5 km, using 73–253 m/s. On seeds 1000–1063 it
+    flies 64/64, using 114–358 m/s. So the gate can be flown in this simulator, as CLAUDE.md's
+    Verification rule asks. (Chain C2, link 5)
+  - **How far off it is:** none of the nine runs so far flies a single orbit inside the band.
+    Taper seed 2 flew 8/8 stable orbits at 119–200 km periapsis. That passes `stable_orbit`
+    but not this gate, which is right.
+- **Gate 0b, launch:** a learned policy flies from the pad to the Gate 0a orbit.
+  - **The bar:** ≥ 6/8 episodes on each of 3 pre-named seeds, with Δv no more than X % above
+    the best scripted ascent (#29).
+  - X is set once #29 has its number. Beating the baseline is #30's research question, not
+    this gate. (#7, #29, #30; chain C3)
+- **Already met:** the scripted baseline flies both tasks: circularisation as above, and the
+  mission from the pad. On `main` at `8dd7d04`, seed 0, the mission flies dt 0.1, 0.2, 0.5, 1.0 and 2.0 with 2 burns in orbit each. It ends at ra/rp
+  75.04–75.06 / 74.94–74.97 km, with 2699–2702 m/s left. (#20, #21, #25; chain C2)
+
+## Track B: a family of skills in 2-D, a cheap testbed for the mission layer
+The mission layer (Stage 4) composes skills. A decision tree, a voting panel, or a captain
+agent handing tasks to sub-agents can all be built and compared in 2-D, where an episode costs
+seconds, before any of them meets KSP. This track runs alongside Stages 1–3.
+
+**Each skill is a separate agent with a contract:**
+- a **start set**, the states it accepts;
+- a **success set**, where it hands over;
+- its own baseline, scripted first, as for Stage 0.
+
+The contracts are tested directly: one skill's success set must lie inside the next skill's
+start set. That is the hand-over problem that makes one monolithic policy hard. Writing it
+down per skill makes it testable.
+
+| | Skill | Status | Needs in `ksp_sim` |
+|---|---|---|---|
+| B1 | Ascent: pad to a suborbital trajectory with apoapsis at target | one environment with B2 today (`going_to_orbit`) | split from B2, with the hand-over state as the contract |
+| B2 | Circularisation | learning in progress (Stage 0) | — |
+| B3 | Landing, with a sub-agent for the final suicide burn | missing | surface contact and touchdown criteria (vertical and horizontal speed, attitude); airless bodies first |
+| B4 | Transfer between nearby bodies (Kerbin ↔ Mun) | missing | more than one body: patched conics with spheres of influence. The Mun's orbit is equatorial, so 2-D is close to exact. Minmus is inclined 6°, so it needs a plane change and waits for 3-D. |
+| B5 | Rendezvous and docking | missing, along with all of RCS | a second vessel; RCS translation thrusters; relative-motion observations; docking criteria (closing speed, alignment) |
+| B6 | Interplanetary transfer (Kerbin ↔ Duna, etc.) | missing | the Sun as central body, planets on their orbits, transfer windows. Duna's inclination is small, so 2-D holds for a first version. |
+
+**Order:**
+- B1/B2 first, then B3 on the Mun and B4: together they give the first composed mission.
+- B5 needs the most new simulator, so it comes after.
+- B6 reuses B4's machinery at a larger scale.
+
+**Gate B:** a composed mission (pad → Kerbin orbit → Mun transfer → landing) is flown in 2-D
+by separate skill agents under at least two mission-layer designs, for example a decision tree
+and a captain with sub-agents.
+- **Passing:** each design completes the composed mission in ≥ N/M episodes, on a set of
+  missions and seeds named before the runs. N/M is set when B3 and B4 exist, like 0b's X.
+- **Comparison:** the designs are compared on success rate, Δv, and how they handle an injected
+  failure, with those measures named before the runs.
+- Each skill also flies its own task from its whole start set.
+
+## Stage 1: the bridge to KSP, and calibration
+Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud session.
+- **First, measure the command loop.** Every kRPC command is a remote call from outside the
+  game, so measure:
+  - the round-trip latency;
+  - the sustainable stream and command rates.
+
+  The answer decides where the control layer lives: outside the game, as `ksp_sim` assumes, or
+  inside it, with kRPC's AutoPilot or a small mod, while the agent sends set-points. This comes
+  before the interface is fixed.
+- A `bridge` interface with one backend per game, kRPC for KSP1 first (see Side stage K). A
+  backend:
+  - reads the vessel (parts, stages, mass, thrust and Isp per stage, control authority);
+  - streams its state at a fixed rate into the same table format `ksp_sim` records;
+  - sends throttle and attitude commands.
+- Fly the scripted mission controller in KSP on the reference vehicle, then compare the
+  flight with `ksp_sim` on the same inputs: drag, thrust against altitude, attitude response,
+  staging.
+- **Gate 1:**
+  - the scripted controller reaches a stable orbit in KSP;
+  - every model difference that matters is measured, and the Δv used in KSP and in the
+    simulator is within 5 % of each other, or the gap is explained.
+  - **"Explained" means:** the cause is identified and measured, and then either `ksp_sim` is
+    changed to close the gap, or the gap is shown not to change the ranking of two ascents.
+    #29 and #30 rely on that ranking.
+  - Either way the result is recorded as a finding.
+- **Needs nothing from Stage 0's learning work**, so it can start now. It turns the owner's
+  check-it-in-the-game method into a measurement.
+
+## Side stage K: Kitten Space Agency (KSA)
+KSA is RocketWerkz's KSP successor, built with several former KSP developers and modders.
+- **Status, checked 2026-12-10 (time-sensitive, recheck before relying on it;
+  [press release](https://www.gamespress.com/Kitten-Space-Agency-Celebrates-One-Year-of-Pre-Alpha)):** free, in public
+  pre-alpha since 14 November 2025, on Windows and Linux, and
+  moddable in C#/.NET from the start.
+- **What it simulates:** a simplified real solar system, not the Kerbol system.
+- **What is missing:** aerodynamics and vehicle building are still announced additions.
+- **External control:** community mods already exist (KittenRemoteControl, Kitten Proto-Link),
+  but the game changes between builds and they can fall behind.
+
+**Why it is worth a side stage:**
+- **A second real target tests whether the bridge and the vehicle and body descriptions are
+  general.** If they only fit KSP1, they are not "any rocket".
+- **It is the platform with a future,** where KSP2 has none.
+- **Its Linux build** might suit long unattended runs. That is only a hope until K0 tries it:
+  native Linux builds started in February 2026 and were then described as untested and rough
+  ([GamingOnLinux](https://www.gamingonlinux.com/2026/02/kerbal-space-program-spiritual-successor-kitten-space-agency-now-providing-linux-builds)).
+
+- **K0, now, small:** a spike through an existing KSA mod. Read the vessel state, set the
+  throttle, log a short flight. The aim is to learn what the `bridge` interface must abstract
+  before Stage 1 fixes it to kRPC's shape. Record the result as a finding.
+- **K1, after Gate 1:** a KSA backend for the `bridge`, written as our own mod if the existing
+  ones don't fit. Stage 2's body description then covers KSA's solar system.
+- **Gate K:** the scripted controller from Stage 1 flies an ascent to orbit in KSA through the
+  same `bridge` interface it uses for KSP1, with a calibration report like Gate 1's. Until KSA
+  has aerodynamics, the gate covers vacuum bodies and the calibration notes the gap.
+- **Risks:**
+  - pre-alpha churn: pin a KSA build per run, and record it with the results;
+  - mods breaking between builds;
+  - a different solar system, so everything named "Kerbin" must come from the body description.
+
+## Stage 2: any vehicle, flown without learning
+- **Vehicle parameterisation:** `ksp_sim` builds its rocket from a description: stages, mass,
+  thrust, Isp, drag area and inertia. Stage 1's bridge produces that description from KSP.
+- **Generic guidance:** a direct trajectory optimiser for the ascent, plus apsis-based orbital
+  burns. It also provides the true optimum that learned policies are measured against.
+- **Gate 2:** across a set of randomised vehicles in `ksp_sim`, and ≥ 3 different designs in
+  KSP, the generic guidance reaches orbit with no per-design tuning. The set covers TWR,
+  staging and Isp ranges stated in advance.
+
+## Stage 3: learning where it pays
+- Policies trained across randomised vehicles, conditioned on the vehicle description.
+- Run as ensembles, with disagreement used as an uncertainty signal and the Stage 2 guidance
+  as the fallback.
+- **Gate 3:** on vehicles held out from training, the learned layer matches or beats Stage 2
+  on **a measure named before training** (Δv, success rate or robustness). Choosing the
+  measure after the run is the best-of-many problem Gate 0a closed for seeds. If it never does, that is a
+  finding, and Stage 2 stays the controller.
+
+## Stage 4: the mission layer
+- An agent, or a voting panel, with the bridge as its tool. It plans the mission, decides
+  staging, aborts and transfers, and handles the unexpected.
+- Every decision is logged with its reasons, so decisions can be scored afterwards like
+  predictions.
+- **Starts from Track B:** the designs that won in 2-D are the ones brought to KSP.
+- **Gate 4:** flies a set of missions on new designs, named before the runs, with no human
+  input. It completes ≥ N/M of them, with N/M set in advance. Every failure is either recovered
+  by the fallback or caught as unsafe and aborted, never left uncontrolled.
+
+## Later, and not yet planned
+- **3-D:** plane changes, rendezvous, landings. An equatorial launch is close to 2-D, but these
+  are not.
+- **Other bodies, atmospheres and mods** (e.g. Realism Overhaul).
+- **KSP2:** not planned. Its development has stalled, and its RPC port
+  ([krpc2](https://github.com/krpc/krpc2)) is archived, with nobody actively developing it. KSA (Side stage K) is the successor target instead.
+
+## Open questions
+- **Stage 1 tooling:** kRPC directly, or kRPC with MechJeb (KRPC.MechJeb) as a reference autopilot?
+- **Where does control live?** Can an external controller close an attitude loop over kRPC, or
+  over a KSA mod, at the rate the vehicle needs? Stage 1's and K0's first measurement decides.
+- **Does Stage 2 need a learned component at all,** or is the fallback good enough to be the
+  answer? Stage 3's gate decides.
+- **How large must the Stage 2 vehicle set be to count as "any rocket"?**
+
+## Changes
+- 2026-12-10: after the laptop session's second review:
+  - Gate 0a names its whole evaluation and the scripted bar;
+  - gates B, 3 and 4 name their measure and threshold before the runs;
+  - KSA and KSP2 lines sourced.
+- 2026-12-10: after the laptop session's review:
+  - gates 0a, 0b and 1 tightened: seeds named before training, a bar for 0b, and "explained" defined;
+  - Stage 1 starts by measuring the command loop;
+  - Minmus moved to 3-D;
+  - issues carry labels.
+- 2026-12-10: Side stage K (Kitten Space Agency) added, at the owner's suggestion. Stage 1's
+  bridge became an interface with one backend per game.
+- 2026-12-10: Track B added, at the owner's suggestion: a family of 2-D skill agents (ascent,
+  circularisation, landing, nearby and interplanetary transfers, docking) as a cheap testbed for
+  decision trees, voting panels and captain/sub-agent designs.
+- 2026-12-10: first version. The long-term goal was implicit until now: Stage 0's training
+  problems absorbed the attention. Writing the goal down showed that Stage 1 does not depend
+  on them.
