@@ -30,7 +30,8 @@ issues and PRs it links to.
    400 epochs). **2 of 6 hold ≥ 0.95 training reward per step to the end.** In evaluation
    (8 episodes, hardest starts, 4000 steps, σ 0), those two fly 1/8 stable orbits each, and the
    other four 0/8. There are two failure modes: "engine never lights" and "engine stays on".
-   The training reward does not predict evaluation: training runs 1200 steps, evaluation 4000.
+   The training reward does not predict evaluation. The two differ in length (1200 → 4000
+   steps) and in σ (0.03 → 0); the starts are the same once the curriculum saturates.
    (#20, #28)
 2. `observed`: the epoch-44 checkpoint of `seed=1, env_seed=100000` parks 7 of 8 episodes at
    ra/rp ≈ 745/646 km radius, a periapsis 46 km up. The throttle is on for the whole second
@@ -48,22 +49,29 @@ issues and PRs it links to.
    (75/0 km) scores 0.905, and 75/40 km scores 0.979. The colab-era reward was 10× narrower,
    ~21 km, and was widened because the policy could not find it. (#28 comment)
 5. `hypothesis`: **curriculum saturation.** Curriculum progress = reward / 0.8, ratcheted, and σ
-   follows it down to 0.03. A wide reward therefore completes the curriculum before the skill
+   follows it down to 0.03. σ is a linear function of the same ratcheted signal
+   (`exploration_sigma`), so it reaches its floor one epoch after the curriculum saturates, by
+   construction. A wide reward therefore completes the curriculum before the skill
    exists. Then σ = 0.03 plus the throttle dead-zone (≤ 0.1 off, ≥ 0.9 full) leaves no
    throttle gradient, and the ratchet makes that permanent.
    **Check:** on the failed runs, see whether curriculum = 1 and σ = floor before the failure,
    and whether the throttle mean sits > 2σ inside a dead-zone. (#28 comment)
 
-   **5a. `supported`, as a precondition only:** `metrics.csv` of nine runs (#20's six, #27's
-   three taper runs; 400 epochs × 16 episodes). Failure = the first 10-epoch mean below 0.5
-   after the run's best 10-epoch mean.
-   - In all 7 runs that fail, the curriculum saturates (≥ 0.998) and σ reaches its floor
-     *before* the failure, 10 to 236 epochs before.
-   - σ reaches the floor exactly one epoch after the curriculum saturates, in every run.
-   - The 2 runs that hold also saturate, at epochs 66 and 48. So saturation is a precondition,
-     not a sufficient cause.
+   **5a. `observed`, not discriminating:**
+   - **Data:** `metrics.csv` of nine runs, `configs/circularise.toml`, 400 epochs × 16
+     episodes:
+     - #20's six: Euler at `18ffacc`, Verlet at `9fafcdd`, seeds 1–3;
+     - #27's three taper runs at `eee52c7`, seeds 1–3.
+   - **Failure** = the first 10-epoch mean below 0.5 after the run's best 10-epoch mean.
+   - **What it shows:**
+     - In all 7 runs that fail, the curriculum saturates (≥ 0.998) *before* the failure, 10 to
+       236 epochs before. This check could hardly have come out otherwise: the curriculum
+       saturates once the reward's EMA touches ~0.8, and 6 of the 7 failing runs peak at
+       ≥ 0.79 before they fail.
+     - The 2 runs that hold also saturate, at epochs 66 and 48. So saturation is not a
+       sufficient cause.
 
-   (#33 review by the laptop session)
+   (#33 reviews by the laptop session)
 
    **5b. `hypothesis`, open:** the throttle mean sits more than 2σ inside a dead-zone in the
    failed runs. It is checked with link 6, since both load the same weights.
@@ -82,6 +90,9 @@ issues and PRs it links to.
 
 **Open:**
 - check 5b, then check 6;
+- **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
+  of 0.06, or the curriculum capped at 0.9). Run it on 3 seeds named before training, and score
+  the failures against 7/9. It may be unnecessary after 5b and 6;
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
   of a wide and a narrow term" (from L2);
@@ -105,12 +116,22 @@ issues and PRs it links to.
    circular orbit it drives the periapsis to ~63 km, into the air. Handing over to the trims
    once the periapsis clears the atmosphere costs the Hohmann amount (16.9 m/s against
    ≈ 17 m/s). (#21 review, #26 re-review)
+5. `observed`: the overhead costs propellant, not orbits. On `evaluate`'s hardest starts (dt 1,
+   4000 steps, σ 0, `main` at `8dd7d04`), the scripted controller ends with both apsides within
+   ±5 km of 75 km:
+   - 8/8 on `evaluate`'s seeds 424242–424249, using 73–253 m/s;
+   - 64/64 on seeds 1000–1063, using 114–358 m/s.
+
+   This is the scripted bar for Gate 0a (`ROADMAP.md`). Measured by the laptop session and
+   reproduced by the cloud session. (#33 review)
 
 **Lessons**
 - **L3.** Every controller fix was found by sweeping dt and the starting states, not by the
   default case the tests flew. Review sweeps belong in the tests.
 
-**Open:** the trims hand-over follow-up (not yet an issue). It also matters for #29: the scripted bar should not carry a 3–7× overhead in the part it controls.
+**Open:** #38, handing over to the trims once the periapsis clears the atmosphere. It also
+matters for #29 and Gate 0a: the scripted bar should not carry a 3–7× overhead in the part it
+controls.
 
 ## C3. What does the cheapest ascent look like, and can a learner find a cheaper one? (#7, #29, #30)
 
@@ -120,7 +141,8 @@ issues and PRs it links to.
    - drag loss computed as a·g instead of a·t;
    - no −v_h·v_v/r term.
 
-   The approach (an approximate minimum, then checked in the game) worked anyway. (2026-12-10)
+   The approach (an approximate minimum, then checked in the game) worked anyway. (The
+   spreadsheet analysis is summarised in #29; discussed with the owner on 2026-12-10.)
 2. `observed`: in `ksp_sim`, drag is negligible for this vehicle. The scripted ascent loses
    18 m/s to drag, and the peak drag is 3 % of g. Full throttle is right. (`66d8abe`, dt 0.5)
 3. `observed`, outside work, not reproduced: in a Python rebuild of the sheet with our drag
