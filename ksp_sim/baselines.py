@@ -14,12 +14,20 @@ from ksp_sim.rocket import Rocket
 def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
                     gain: float = 3.0, radial_gain: float = 0.02, radial_cap_mps: float = 60.0,
                     deadband_mps: float = 2.0, pitch_kp: float = 2.0,
-                    burn_cone_deg: float = 15.0):
-    """Velocity-matching circularisation law.
+                    burn_cone_deg: float = 15.0, trim_band_m: float = 5.0e3):
+    """Circularisation: a velocity-matching law to get close, apsis trims to finish.
 
-    Aim for the velocity a circular orbit would have at the current radius, plus a small
-    radial rate that walks the radius towards the target. Thrust along the resulting
-    delta-v. No apsis logic, no phases, and it works from any starting state.
+    Far from the target orbit, aim for the velocity a circular orbit would have at the
+    current radius, plus a small radial rate that walks the radius towards the target.
+    Thrust along the resulting delta-v. No apsis logic, no phases, and it works from any
+    starting state.
+
+    Once both apsides are within `trim_band_m` of the target, hand over to `trim_action`.
+    The velocity law cannot finish the job cheaply: its radial term asks for 0.02 m/s per
+    metre off target, so on a good orbit the altitude error and the orbit's own radial
+    velocity crossed the dead-band once an orbit and fired a short, mostly radial burn (#18).
+    The default 5 km band is the gap between the 75 km target and the top of the
+    atmosphere, so trimming starts once the periapsis is out of the air.
     """
     r_vec = ship.position_m - planet.position_m
     r = float(np.linalg.norm(r_vec))
@@ -27,6 +35,10 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
         return controls_to_action(0.0, 0.0)
 
     r_target = planet.radius_m + target_alt_m
+    if (np.isfinite(ship.r_apoapsis) and abs(ship.r_apoapsis - r_target) < trim_band_m
+            and abs(ship.r_periapsis - r_target) < trim_band_m):
+        return trim_action(ship, planet, r_target, pitch_kp=pitch_kp)
+
     v_r, v_t = float(ship.velocity_r_fi_mps[0]), float(ship.velocity_r_fi_mps[1])
 
     v_t_desired = math.sqrt(planet.gravitational_parameter / r)
@@ -55,6 +67,60 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float,
     alignment = max(math.cos(error), 0.0) ** 3
     throttle = float(np.clip(dv * gain, 0.0, 100.0)) * alignment
     return controls_to_action(throttle, rate_demand)
+
+
+def trim_action(ship: Rocket, planet: Planet, r_target: float, window_deg: float = 2.0,
+                start_dv_mps: float = 0.1, stop_dv_mps: float = 0.02, cone_deg: float = 5.0,
+                spread_s: float = 2.0, pitch_kp: float = 2.0):
+    """Put a nearly circular orbit on target, one apsis at a time.
+
+    Near periapsis, a prograde or retrograde burn sets the apoapsis to `r_target`; near
+    apoapsis, one sets the periapsis. Along the velocity is the cheapest direction for moving
+    an apsis, and about 1.2 km of apsis costs 1 m/s here. Between apsides the engine is off
+    and the vehicle points the way the next burn needs, so it does not turn in the window.
+
+    A burn starts only within `window_deg` of an apsis and for more than `start_dv_mps`, then
+    runs until less than `stop_dv_mps` is left, wherever the apsis has moved. On an orbit this
+    close to circular, a small burn made a little off the apsis moves the line of apsides by
+    degrees; gating every step on the window turned one trim into a dozen pulses. The
+    throttle spreads the delta-v over about `spread_s`, whatever the time step.
+
+    The latch is `ship.throttle > 0`, so it also sees a burn the velocity law was making at the
+    hand-over. That burn continues only if it already points within `cone_deg` of prograde or
+    retrograde; on the scripted mission (dt 0.5 and 1) it is cut on the first trim step.
+    """
+    mu = planet.gravitational_parameter
+    x = ship.position_m - planet.position_m
+    v = ship.velocity_mps - planet.velocity_mps
+    r = float(np.linalg.norm(x))
+    inv_a = 1.0 / ship.semi_major_axis_m
+
+    def dv_at(r_here: float) -> float:
+        """Speed change at `r_here`, taken as an apsis, that puts the other apsis on target."""
+        v_want = math.sqrt(mu * (2.0 / r_here - 2.0 / (r_here + r_target)))
+        return v_want - math.sqrt(mu * (2.0 / r_here - inv_a))
+
+    # true anomaly: the angle from the eccentricity vector (towards periapsis) to the position
+    e_vec = ((float(v @ v) - mu / r) * x - float(x @ v) * v) / mu
+    nu = math.atan2(e_vec[0] * x[1] - e_vec[1] * x[0], float(e_vec @ x))
+    near_apsis = min(abs(nu), math.pi - abs(nu)) < math.radians(window_deg)
+    burning = ship.throttle > 0.0
+
+    if near_apsis or burning:
+        dv = dv_at(r)
+    else:  # the next apsis: apoapsis while climbing, periapsis while descending
+        dv = dv_at(ship.r_apoapsis if ship.velocity_r_fi_mps[0] > 0.0 else ship.r_periapsis)
+    prograde = prograde_angle(ship)
+    want = prograde if dv >= 0.0 else wrap_pi(prograde + math.pi)
+    rate = pitch_rate_towards(ship, want, kp=pitch_kp)
+
+    accel_max = ship.current_total_thrust_n / ship.total_mass_kg if ship.total_mass_kg > 0.0 else 0.0
+    pointing_ok = abs(wrap_pi(want - ship.thrust_angle)) < math.radians(cone_deg)
+    if ((near_apsis or burning) and abs(dv) > (stop_dv_mps if burning else start_dv_mps)
+            and pointing_ok and accel_max > 0.0):
+        throttle = float(np.clip(abs(dv) / (accel_max * spread_s) * 100.0, 0.0, 100.0))
+        return controls_to_action(throttle, rate)
+    return controls_to_action(0.0, rate)
 
 
 def prograde_angle(ship: Rocket) -> float:
