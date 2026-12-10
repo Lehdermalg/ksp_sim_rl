@@ -59,6 +59,11 @@ class Rocket(object):
         self.total_lf_consumed_u = 0.0
         self.total_ox_consumed_u = 0.0
         self.staged_mass_kg = 0.0
+        # Delta-v spent: the thrust acceleration the integrator applied, summed over both
+        # half-kicks of every step (#42). Unlike a difference of `dv_remaining_mps`, it does not
+        # depend on what the stack is assumed to drop.
+        self.thrust_acceleration_mps2 = 0.0
+        self.dv_spent_mps = 0.0
         self.throttled_lf_consumption_u = 0.0
         self.throttled_ox_consumption_u = 0.0
 
@@ -306,10 +311,11 @@ class Rocket(object):
 
         self.acceleration_mps2 = -self.current_experienced_gravity_mps2 * up - a_drag * v_hat
 
+        self.thrust_acceleration_mps2 = 0.0
         if self.engines_operational and self.total_mass_kg > 0.0:
+            self.thrust_acceleration_mps2 = self.current_throttled_thrust_n / self.total_mass_kg
             self.acceleration_mps2 = self.acceleration_mps2 + (
-                self.current_throttled_thrust_n / self.total_mass_kg
-            ) * self.thrust_versor(planet=planet)
+                self.thrust_acceleration_mps2 * self.thrust_versor(planet=planet))
 
     # -------------------------------------------------------- orbital elements
     def calculate_ra_rp(self, planet: Planet):
@@ -460,6 +466,7 @@ class Rocket(object):
         self.calculate_properties(planet=planet)
         self.calculate_total_acceleration_mps2(planet=planet, dt=dt)
         self.velocity_mps = self.velocity_mps + self.acceleration_mps2 * half_dt
+        self.dv_spent_mps += self.thrust_acceleration_mps2 * half_dt
 
         self.position_m = self.position_m + self.velocity_mps * dt
         self.consume_fuel(dt=dt)
@@ -468,6 +475,7 @@ class Rocket(object):
         self.calculate_properties(planet=planet)
         self.calculate_total_acceleration_mps2(planet=planet, dt=dt)
         self.velocity_mps = self.velocity_mps + self.acceleration_mps2 * half_dt
+        self.dv_spent_mps += self.thrust_acceleration_mps2 * half_dt
 
         self.calculate_relative_altitude_m(planet=planet)
 

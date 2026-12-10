@@ -13,6 +13,10 @@ It answers the questions the training curve cannot:
   happened to be on?
 - Is the orbit **on target**, or only stable? Gate 0a (`ROADMAP.md`) needs both apsides within
   `band_km` of the target altitude; a stable orbit at 150 km is not a success (#36).
+- What did it **cost**? `dv_spent_mps` is the thrust acceleration the integrator applied,
+  summed over the episode (`Rocket.dv_spent_mps`, #42). Gate 0a reports it next to the count.
+  `dv_left_mps` answers a different question, how much is left, and a difference of two
+  `dv_left_mps` values undercounts any flight that drops parts.
 
 Writes `eval-<weights>.json` into the run directory, and with `--plot` the first episode's
 flight figure as `eval-<weights>-episode0.png`.
@@ -72,6 +76,11 @@ def save_flight_figure(env, run_dir: str, weights: str) -> str:
     return path
 
 
+def _spread(values) -> dict:
+    return {"min": round(float(np.min(values)), 1), "median": round(float(np.median(values)), 1),
+            "max": round(float(np.max(values)), 1)}
+
+
 def _weights_name(weights: str) -> str:
     return os.path.basename(weights).replace(".weights.h5", "")
 
@@ -110,6 +119,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
             "eccentricity": round(float(ship.eccentricity), 5),
             "stable_orbit": bool(stable),
             "on_target": is_on_target(ship, planet, env.target_alt_m, band_km * 1e3),
+            "dv_spent_mps": round(float(ship.dv_spent_mps), 1),
             "dv_left_mps": round(float(ship.dv_remaining_mps(planet)), 1),
             "throttle_on_fraction_second_half": round(float(np.mean(second_half > 0.0)), 4) if len(second_half) else None,
         })
@@ -130,6 +140,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         "on_target_orbits": sum(e["on_target"] for e in episodes_out),
         "mean_reward_per_step": round(float(np.mean([e["reward_per_step"] for e in episodes_out])), 4),
         "mean_dv_left_mps": round(float(np.mean([e["dv_left_mps"] for e in episodes_out])), 1),
+        "dv_spent_mps": _spread([e["dv_spent_mps"] for e in episodes_out]),
         "per_episode": episodes_out,
     }
     if plot:
@@ -157,12 +168,14 @@ def main(argv=None) -> int:
 
     print(f"{s['stable_orbits']}/{s['episodes']} stable orbits, {s['on_target_orbits']}/{s['episodes']} "
           f"on target (both apsides within {s['band_km']:g} km of {s['target_alt_km']:g} km) "
-          f"after {s['max_steps']} steps, "
+          f"after {s['max_steps']} steps; dV spent {s['dv_spent_mps']['min']}/{s['dv_spent_mps']['median']}/"
+          f"{s['dv_spent_mps']['max']} m/s (min/median/max), "
           f"mean reward/step {s['mean_reward_per_step']}, mean dV left {s['mean_dv_left_mps']} m/s")
     for e in s["per_episode"]:
         mark = "on target" if e["on_target"] else ("stable" if e["stable_orbit"] else "-")
         print(f"  start {e['start_velocity_factor']:.3f} v_circ | {e['outcome']:8s} | {mark:9s} | ra/rp "
-              f"{e['apoapsis_km']}/{e['periapsis_km']} km | e {e['eccentricity']:.4f} | dV {e['dv_left_mps']} "
+              f"{e['apoapsis_km']}/{e['periapsis_km']} km | e {e['eccentricity']:.4f} | dV spent {e['dv_spent_mps']} "
+              f"left {e['dv_left_mps']} "
               f"| throttle on {e['throttle_on_fraction_second_half']} of 2nd half")
     if "figure" in s:
         print(f"flight figure: {s['figure']}")

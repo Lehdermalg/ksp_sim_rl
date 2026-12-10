@@ -46,14 +46,16 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     of them, so a best-of-many selection can't meet it. (#28, #31, #27, #16; chain C1)
   - **The evaluation is fixed too:** `evaluate`'s defaults, i.e. the hardest start
     distribution, dt 1, 4000 steps, σ 0, and evaluation seeds 424242–424249. Report the Δv
-    used next to the count.
+    used next to the count: `evaluate`'s `dv_spent_mps`, the thrust acceleration actually
+    applied (#42).
   - **Measured by `evaluate`'s `on_target` (#36):** a stable orbit with both apsides within
     `--band-km` (default 5) of 75 km, counted as `on_target_orbits`. `stable_orbit` only checks
     that the periapsis is above the atmosphere, and is kept so earlier results stay comparable.
   - **The scripted bar:** on exactly that evaluation (`main` at `8dd7d04`), the scripted
     controller meets the gate: 8/8 within ±5 km, using 73–461 m/s. On seeds 1000–1063 it
     flies 64/64, using 114–537 m/s; with #38, 31–537 m/s. As one stack (#44): 73–449 and
-    31–538 m/s. Δv is integrated thrust: the first report undercounted staging (C2, link 6).
+    31–538 m/s. Δv is integrated thrust, as `evaluate` reports it (`dv_spent_mps`, #42): the
+    first report undercounted staging (C2, link 6).
     So the gate can be flown in this simulator, as CLAUDE.md's Verification rule asks. (Chain
     C2, links 5–7)
   - **How far off it is:** none of the nine runs so far flies a single orbit inside the band.
@@ -212,6 +214,7 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: `evaluate` reports Gate 0a's Δv as `dv_spent_mps` (#42).
 - 2026-12-10: Gate 0a's measurement exists: `evaluate` reports `on_target` (#36).
 - 2026-12-10: the vehicle is one stack, as the craft is: nothing is dropped (#44). Gate 0a's
   evaluation starts are unchanged in count (8/8, 64/64); 49 of 72 scripted episodes are

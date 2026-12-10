@@ -235,6 +235,14 @@ issues and PRs it links to.
    0.847 MJ/kg, which needs at least ~370 m/s. The scripted mission spends ~3447 m/s, not
    2423. The numbers above are integrated thrust. Since #44 nothing is dropped, so this
    undercount no longer arises; Δv is still reported as integrated thrust. (#38, #44)
+
+   **In the code since #42:** `Rocket.dv_spent_mps` sums the thrust acceleration both
+   half-kicks apply, and `evaluate` reports it per episode (`dv_spent_mps`) with
+   min/median/max. Predicted on #42, at #41's commit (`8381f3e`, still staged): 73.3–461.2 and
+   31.2–536.8 m/s within 1 m/s of the out-of-tree measurement. Result: 73.3–461.0 and
+   31.2–536.7, at most 0.14 m/s apart. **Hit.** On the one-stack vehicle (`8ae5ffb`):
+   73.3–449.3 m/s (median 150.0) on seeds 424242–424249, 31.2–538.4 (median 303.5) on
+   1000–1063, and the mission 3442.6 / 3445.1 m/s at dt 0.5 / 1. (#42)
 7. `observed`: after #38, 97 % of the scripted Δv on the 72 evaluation episodes is spent before
    the hand-over, by the velocity law lifting a periapsis that starts in the air (71 of 72
    starts). An impulsive, drag-free two-burn estimate puts the scripted cost at a median 1.23×
@@ -247,7 +255,6 @@ issues and PRs it links to.
   derived from the physics (integrated thrust, orbital energy) before it becomes a bar. (Link 6)
 
 **Open:**
-- Gate 0a's Δv column measured as integrated thrust, not from `dv_remaining_mps`;
 - the velocity law's phase in the air (link 7). It is now where the scripted bar's overhead
   is, and #29's Δv comparison inherits it.
 
