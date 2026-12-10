@@ -12,13 +12,15 @@ It answers the questions the training curve cannot:
 - Does it work across the **hardest** start distribution, not only the one the curriculum
   happened to be on?
 
-Writes `eval-<weights>.json` into the run directory.
+Writes `eval-<weights>.json` into the run directory, and with `--plot` the first episode's
+flight figure as `eval-<weights>-episode0.png`.
 """
 
 import argparse
 import json
 import math
 import os
+import warnings
 
 import numpy as np
 
@@ -40,6 +42,26 @@ def is_stable_orbit(ship, planet) -> bool:
         and np.isfinite(ship.r_periapsis)
         and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
     )
+
+
+def save_flight_figure(env, run_dir: str, weights: str) -> str:
+    """Write the recorded episode's flight figure into the run directory and return its path.
+    Saving makes `--plot` useful headless, where `plt.show()` does nothing; in a notebook the
+    figure is shown as well."""
+    import matplotlib.pyplot as plt
+
+    fig = env.plot_graphs(show=False)
+    path = os.path.join(run_dir, f"eval-{_weights_name(weights)}-episode0.png")
+    fig.savefig(path, dpi=80, bbox_inches="tight")
+    with warnings.catch_warnings():   # headless backends say they cannot show: expected here
+        warnings.filterwarnings("ignore", message=".*non-interactive.*")
+        plt.show()
+    plt.close(fig)
+    return path
+
+
+def _weights_name(weights: str) -> str:
+    return os.path.basename(weights).replace(".weights.h5", "")
 
 
 def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: int = 4000,
@@ -79,7 +101,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
             "throttle_on_fraction_second_half": round(float(np.mean(second_half > 0.0)), 4) if len(second_half) else None,
         })
         if plot and k == 0:
-            env.plot_graphs()
+            figure = save_flight_figure(env, run_dir, weights)
 
     summary = {
         "run_dir": run_dir,
@@ -94,7 +116,9 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         "mean_dv_left_mps": round(float(np.mean([e["dv_left_mps"] for e in episodes_out])), 1),
         "per_episode": episodes_out,
     }
-    out = os.path.join(run_dir, f"eval-{os.path.basename(weights).replace('.weights.h5', '')}.json")
+    if plot:
+        summary["figure"] = figure
+    out = os.path.join(run_dir, f"eval-{_weights_name(weights)}.json")
     json.dump(summary, open(out, "w"), indent=2)
     return summary
 
@@ -107,7 +131,8 @@ def main(argv=None) -> int:
     p.add_argument("--episodes", type=int, default=8)
     p.add_argument("--max-steps", type=int, default=4000)
     p.add_argument("--seed", type=int, default=424242)
-    p.add_argument("--plot", action="store_true", help="plot the first episode (needs the viz extra)")
+    p.add_argument("--plot", action="store_true",
+                   help="save the first episode's flight figure into the run dir (needs the viz extra)")
     args = p.parse_args(argv)
     s = evaluate(args.run_dir, args.weights, args.episodes, args.max_steps, args.seed, args.plot)
 
@@ -117,6 +142,8 @@ def main(argv=None) -> int:
         print(f"  start {e['start_velocity_factor']:.3f} v_circ | {e['outcome']:8s} | ra/rp "
               f"{e['apoapsis_km']}/{e['periapsis_km']} km | e {e['eccentricity']:.4f} | dV {e['dv_left_mps']} "
               f"| throttle on {e['throttle_on_fraction_second_half']} of 2nd half")
+    if "figure" in s:
+        print(f"flight figure: {s['figure']}")
     return 0
 
 

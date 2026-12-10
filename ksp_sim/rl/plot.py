@@ -23,12 +23,16 @@ def read_metrics(run_dir: str) -> dict:
 
 
 def plot(run_dirs, out: str) -> str:
-    import matplotlib
+    """Write the learning curves of one or more runs to `out`.
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    Drawn on a bare `Figure`, not through pyplot, so no backend is involved: it works headless,
+    and in a notebook it leaves the inline backend alone. It used to call
+    `matplotlib.use("Agg")`, after which no `plt.show()` in the notebook displayed anything.
+    """
+    from matplotlib.figure import Figure
 
-    fig, axes = plt.subplots(1, 3, figsize=(18, 4.5))
+    fig = Figure(figsize=(18, 4.5))
+    axes = fig.subplots(1, 3)
     for run_dir in run_dirs:
         m = read_metrics(run_dir)
         label = os.path.basename(os.path.normpath(run_dir))
@@ -47,7 +51,6 @@ def plot(run_dirs, out: str) -> str:
         ax.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(out, dpi=100)
-    plt.close(fig)
     return out
 
 
