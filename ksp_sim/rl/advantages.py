@@ -7,7 +7,7 @@ def compute_gae(rewards, values, last_value, gamma: float, lam: float):
     """Generalised advantage estimation.
 
     `last_value` is V(s_T) for an episode cut off by the step limit and 0.0 for a terminal one:
-    a crash really is the end, a truncated episode is not. Returns `(advantages, value_targets)`.
+    a crash or an escape really is the end (#31), a truncated episode is not. Returns `(advantages, value_targets)`.
     """
     rewards = np.asarray(rewards, dtype=np.float64)
     values = np.asarray(values, dtype=np.float64)

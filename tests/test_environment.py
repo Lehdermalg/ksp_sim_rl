@@ -57,6 +57,28 @@ class TestEnvironment(unittest.TestCase):
         self.assertEqual(env.terminated_reason, "crashed")
         self.assertFalse(env.bootstrap)
 
+    def test_escape_is_terminal_not_truncation(self):
+        """REGRESSION (#31): an escape was treated as truncation and bootstrapped from the
+        critic. Past 10x the target altitude the orbital reward is ~0 for good, so the true
+        future reward is only W_ALIVE / (1 - gamma) ~ 0.5. A critic that had not seen such
+        states valued them at 15-44 (taper runs of #27), which paid the policy to escape."""
+        env = Environment(model=self.tiny_model, reinforcement_learning=False,
+                          max_steps=2000, dt=1.0, seed=6)
+        r = np.linalg.norm(env.ship.position_m)
+        v_escape = np.sqrt(2.0 * env.planet.gravitational_parameter / r)
+        env.ship.velocity_mps = 1.5 * v_escape * env.ship.position_m / r   # straight up, unbound
+        env.simulate_flight()
+        self.assertEqual(env.terminated_reason, "escaped")
+        self.assertFalse(env.bootstrap)
+
+    def test_timeout_is_truncation(self):
+        """The step limit is the only cut-off whose future the critic must supply."""
+        env = Environment(model=self.tiny_model, reinforcement_learning=False,
+                          max_steps=20, dt=1.0, seed=8)
+        env.simulate_flight()
+        self.assertEqual(env.terminated_reason, "timeout")
+        self.assertTrue(env.bootstrap)
+
     def test_curriculum_widens_with_performance(self):
         rng = np.random.default_rng(0)
         easy = [start_velocity_factor(0.0, rng) for _ in range(400)]
