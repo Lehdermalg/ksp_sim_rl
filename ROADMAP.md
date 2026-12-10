@@ -16,7 +16,8 @@ file records where we are going and what we would need to see before taking the 
 - **Change this file by PR**, like code. When a finding changes the plan, the PR links the
   `FINDINGS.md` chain that caused it. Dropped or reordered stages stay listed under *Changes*
   with the reason.
-- **Issues name their stage**, e.g. "Stage 1", so the issue list can be read against this file.
+- **Issues name their stage or skill**, e.g. "Stage 1" or "B3", so the issue list can be read
+  against this file.
 
 ## Layers the end state needs
 The stages build these layers in order of dependence.
@@ -43,6 +44,39 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   with the best scripted ascent in the same simulator. (#7, #29, #30; chain C3)
 - **Already met:** the scripted baseline flies both tasks at dt 0.1–2 s. (#20, #21, #25;
   chain C2)
+
+## Track B: a family of skills in 2-D, a cheap testbed for the mission layer
+The mission layer (Stage 4) composes skills. A decision tree, a voting panel, or a captain
+agent handing tasks to sub-agents can all be built and compared in 2-D, where an episode costs
+seconds, before any of them meets KSP. This track runs alongside Stages 1–3.
+
+**Each skill is a separate agent with a contract:**
+- a **start set**, the states it accepts;
+- a **success set**, where it hands over;
+- its own baseline, scripted first, as for Stage 0.
+
+The contracts are tested directly: one skill's success set must lie inside the next skill's
+start set. That is the hand-over problem that makes one monolithic policy hard. Writing it
+down per skill makes it testable.
+
+| | Skill | Status | Needs in `ksp_sim` |
+|---|---|---|---|
+| B1 | Ascent: pad to a suborbital trajectory with apoapsis at target | one environment with B2 today (`going_to_orbit`) | split from B2, with the hand-over state as the contract |
+| B2 | Circularisation | learning in progress (Stage 0) | — |
+| B3 | Landing, with a sub-agent for the final suicide burn | missing | surface contact and touchdown criteria (vertical and horizontal speed, attitude); airless bodies first |
+| B4 | Transfer between nearby bodies (Kerbin ↔ Mun, Minmus) | missing | more than one body: patched conics with spheres of influence. The Mun's orbit is equatorial, so 2-D is close to exact. |
+| B5 | Rendezvous and docking | missing, along with all of RCS | a second vessel; RCS translation thrusters; relative-motion observations; docking criteria (closing speed, alignment) |
+| B6 | Interplanetary transfer (Kerbin ↔ Duna, etc.) | missing | the Sun as central body, planets on their orbits, transfer windows. Duna's inclination is small, so 2-D holds for a first version. |
+
+**Order:**
+- B1/B2 first, then B3 on the Mun and B4: together they give the first composed mission.
+- B5 needs the most new simulator, so it comes after.
+- B6 reuses B4's machinery at a larger scale.
+
+**Gate B:** a composed mission (pad → Kerbin orbit → Mun transfer → landing) is flown in 2-D
+by separate skill agents under at least two mission-layer designs, for example a decision tree
+and a captain with sub-agents. They are compared on success rate, Δv, and how they handle an
+injected failure. Each skill also flies its own task from its whole start set.
 
 ## Stage 1: the bridge to KSP, and calibration
 Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud session.
@@ -82,6 +116,7 @@ Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud 
   staging, aborts and transfers, and handles the unexpected.
 - Every decision is logged with its reasons, so decisions can be scored afterwards like
   predictions.
+- **Starts from Track B:** the designs that won in 2-D are the ones brought to KSP.
 - **Gate 4:** flies a stated set of missions on new designs with no human input. A failure
   is either recovered by the fallback or caught as unsafe and aborted.
 
@@ -98,6 +133,9 @@ Connect to KSP1 through kRPC, which runs on the owner's machine, not in a cloud 
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-10: Track B added, at the owner's suggestion: a family of 2-D skill agents (ascent,
+  circularisation, landing, nearby and interplanetary transfers, docking) as a cheap testbed for
+  decision trees, voting panels and captain/sub-agent designs.
 - 2026-12-10: first version. The long-term goal was implicit until now: Stage 0's training
   problems absorbed the attention. Writing the goal down showed that Stage 1 does not depend
   on them.
