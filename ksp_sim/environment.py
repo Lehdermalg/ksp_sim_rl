@@ -291,14 +291,22 @@ class Environment(object):
                 self.terminated_reason = "crashed"
                 break
             if self.ship.current_alt_m > 10.0 * self.target_alt_m:
-                self.terminated_reason = "escaped"  # truncation, not a failure: no penalty
+                # Terminal at value 0, without a penalty, and a deliberate boundary (#31). Out
+                # here the orbital reward is ~0. It stays ~0 for good on an unbound trajectory.
+                # A bound orbit whose apoapsis passes this line would come back, and a burn at
+                # periapsis could still circularise it. For a 75 km target we do not want the
+                # policy out here at all.
+                self.terminated_reason = "escaped"
                 break
         else:
             self.terminated_reason = "timeout"
 
         self.final_obs = self.obs.copy()
-        # a crash is terminal (value 0); a step-limit or altitude-limit cut-off is not
-        self.bootstrap = self.terminated_reason != "crashed"
+        # Only the step limit is a truncation, whose future the critic supplies. A crash and an
+        # escape are terminal (value 0). An escape's true future reward is ~W_ALIVE / (1 - gamma),
+        # about 0.5, but bootstrapping it from a critic that has rarely seen such states valued
+        # it at 15-44 in #27's runs and paid the policy to leave (#31).
+        self.bootstrap = self.terminated_reason == "timeout"
         self.max_t = self.t
         if verbose:
             print(

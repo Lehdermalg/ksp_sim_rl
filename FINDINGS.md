@@ -73,13 +73,62 @@ issues and PRs it links to.
 
    (#33 reviews by the laptop session)
 
-   **5b. `hypothesis`, open:** the throttle mean sits more than 2σ inside a dead-zone in the
-   failed runs. It is checked with link 6, since both load the same weights.
-6. `hypothesis`: **escape loophole.** An escape is bootstrapped from the critic, though its
-   future reward is ~0, so "engine stays on" can look worthwhile.
-   **Check:** V(`final_obs`) on escaped episodes against ~0.5. (#31)
+   **5b. `observed`: supported for "engine never lights", refuted for "engine stays on".**
+   - **Question:** does the throttle mean μ sit more than 2σ inside a dead-zone in the failed
+     runs, that is μ ≤ 0.04 or μ ≥ 0.96 at σ 0.03?
+   - **Data:** the same nine runs' final weights, each loaded with the code that trained it.
+     16 episodes per policy under training conditions (hardest starts, σ 0.03, 1200 steps),
+     seeds 777000–777015; μ is read on every 10th state.
+   - **Engine never lights:** Verlet s2, Euler s3 and Euler s2 are deep in "off" in 100 %,
+     100 % and 92 % of states, including the ones that need a burn, since 15 of 16 episodes
+     crash. Taper s3, which crashes and escapes, is deep in "off" in 70 %.
+   - **Engine stays on:** Verlet s1 escapes at a median μ of 0.61, nowhere near a dead-zone.
+     Taper s1's median is 0.95, but only 28 % of its states are deep in "full". These policies
+     choose to burn.
+   - **Deep in "off" is also what a good orbit looks like:** Euler s1, which holds its orbit, is
+     there in 95 % of states. The trap is not being in the zone; it is being unable to leave it
+     when a burn is needed.
+
+   (#28 comment 2026-12-10)
+6. `hypothesis` → checked, **supported in one run, contradicted in one**; fixed in #37.
+   - **Hypothesis:** an escape was bootstrapped from the critic, though its future reward is
+     W_ALIVE/(1 − γ) = 0.5. So "engine stays on" could look worthwhile.
+   - **Check:** take the critic from the checkpoint before a run turned to escaping, and score
+     V(`final_obs`) on the escapes of the checkpoint after it. 16 episodes per pair at hardest
+     starts, σ 0.03, 1200 steps, seeds 777000–777015, each with the code that trained it.
+   - **Taper s1** (cp 40 → 60, `eee52c7`): 16/16 episodes escape, valued at 15.4 (14.2–16.4)
+     against 0.5. This is clean support.
+   - **Taper s3** (cp 280 → 300): 11 crash, 4 time out, 1 escapes, valued at 44.1. This is
+     consistent with the hypothesis but rests on one episode. At this turn the policy mostly
+     crashes, so the overvalued escape cannot be what drove the failure.
+   - **Verlet s1** (cp 240 → 260, `9fafcdd`): 16/16 escape, valued at −3.1 (−5.8 to −0.4).
+     This contradicts the hypothesis: the run turned to escaping while its critic undervalued
+     escapes.
+   - **Final weights:** calibrated in every run (0.52–0.75).
+   - **Fix:** #37 makes an escape terminal at value 0. Only the step limit is bootstrapped.
+     Escape (0) still ranks above crash (−5); #31 deliberately left out a penalty.
+   - **Open:** Verlet s1's escape at partial throttle is still unexplained.
+
+   (#31, #37 and its reviews; both numbers reproduced independently in review 2)
 7. `hypothesis`, untested: learning rate, KL early stop, value normalisation. Lower priority
-   than 5 and 6.
+   than 5.
+8. `predicted`, written before the run: **#37 alone does not change how often a run turns to
+   escaping.**
+   - **Run:** `configs/circularise.toml` at #37's merge commit, seeds 1–3 (`env_seed` 100000,
+     200000, 300000), 400 epochs × 16 episodes.
+   - **Control:** #20's Verlet arm at `9fafcdd`. Since then `main` has changed no training
+     code but #37, so this is one variable.
+   - **Measure:** the escape share of training episodes over epochs 100–399, read from
+     `metrics.csv` `outcomes`. Before #37: 0.48, 0.00 and 0.00, so 1 of 3 runs turned to
+     escaping (> 0.2), and that run is Verlet s1, which link 6 does not explain.
+   - **Prediction:** again at most 1 of 3 runs has an escape share > 0.2. "Engine never
+     lights" (5b) is untouched, so at least 1 of 3 still fails by link 1's definition.
+   - **Scoring:** with 1 of 3 before, this can be refuted (2 or 3 runs turn to escaping) but
+     not confirmed. These three runs are also the control arm for #28's one-variable changes.
+     The Verlet arm at `9fafcdd` no longer is, because every run after #37 differs from it from
+     epoch 0.
+   - **Next variable:** if "engine stays on" escapes persist, a small escape penalty is the
+     next one-variable change.
 
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
@@ -89,14 +138,16 @@ issues and PRs it links to.
   narrow one is not found.
 
 **Open:**
-- check 5b, then check 6;
+- run link 8: the control arm at #37's merge commit, seeds 1–3, scored before anything else
+  changes;
 - **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
   of 0.06, or the curriculum capped at 0.9). Run it on 3 seeds named before training, and score
-  the failures against 7/9. It may be unnecessary after 5b and 6;
+  it against link 8's arm. 5b makes this the check for "engine never lights";
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
   of a wide and a narrow term" (from L2);
-- then repeat link 3.
+- then repeat link 3;
+- Verlet s1's escape at partial throttle (link 6), which neither 5b nor 6 explains.
 
 ## C2. Is the scripted baseline a sound proof of the simulator? (CLAUDE.md, Verification)
 
