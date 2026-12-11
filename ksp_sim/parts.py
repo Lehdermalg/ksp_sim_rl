@@ -61,6 +61,11 @@ class ShipPart(object):
         return self.mass_kg
 
 
+class NoseCone(ShipPart):
+    """Mass only. Drag reads `Rocket.cross_section_list` alone, so a cone's effect on drag is
+    not modelled (#44)."""
+
+
 class FuelTank(ShipPart):
     def __init__(
         self,
@@ -224,6 +229,10 @@ engine_boar = RocketMotorWithFuel(
     ox_u_cap=3520.0,
     size=RadialSize.S3_La,
 )
+
+# 2.5 m; 0.2 t per the KSP wiki's nose-cone stats table. The craft's cone, most likely (owner, #44).
+nose_cone_mk7 = NoseCone(name="Protective Rocket Nose Cone Mk7", size=RadialSize.S3_La, cost=450.0,
+                         mass_kg=200)
 
 ft_x200_8 = FuelTank(
     name="Rockomax X200-8 Fuel Tank", size=RadialSize.S3_La, drag=0.2, cost=432.8,

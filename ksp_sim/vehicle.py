@@ -10,7 +10,7 @@ The drawing is naive on purpose:
 - a tank's height is proportional to its propellant capacity, 7.5 m per 6400 units, so a
   Jumbo-64 is 7.5 m and an X200-32 3.75 m;
 - the Twin Boar's integrated tank is drawn the same way, with its two bells below;
-- parts the model does not have (nose cones) are drawn dashed and labelled as such;
+- the nose cones are drawn as cones; in the model they are mass only;
 - the payload sits on the middle tower, under that tower's nose cone, as on the craft: a
   stack of heat shields in the game (owner, #44). In the model it is a point mass with no
   position, so its height here is nominal.
@@ -29,24 +29,28 @@ import math
 from copy import deepcopy
 
 from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu, standard_gravity_mps2
-from ksp_sim.parts import FuelTank, RocketMotor, engine_boar, ft_Jumbo_64, ft_x200_32
+from ksp_sim.parts import (FuelTank, NoseCone, RocketMotor, engine_boar, ft_Jumbo_64, ft_x200_32,
+                           nose_cone_mk7)
 
 # The payload is a 10 t ship that flies on from low orbit; the craft then returns and makes an
 # assisted landing, which is what its remaining propellant is for (owner, #44). One point mass.
 PAYLOAD_KG = 10.0e3
 TANK_UNITS_PER_7_5_M = 6400.0
 BELL_HEIGHT_M = 1.5
-NOSE_CONE_HEIGHT_M = 2.5  # drawn only: the model has no nose cones (#44)
+NOSE_CONE_HEIGHT_M = 2.5  # drawn height; in the model a cone is mass only (#44)
 PAYLOAD_TOWER = 1         # the middle tower carries the payload, under its nose cone (#44)
 PAYLOAD_DRAW_HEIGHT_M = 2.0
 
 
 def build_stack():
-    """Three towers, each a Twin Boar with two Jumbo-64s and an X200-32 above it.
+    """Three towers, each a Twin Boar with two Jumbo-64s, an X200-32 and a Mk7 nose cone above.
 
     Returns `(towers, part_list, cross_section_list)`. Each tower lists its parts bottom to
     top; `part_list` holds the same objects, in the order the simulator has always used
-    (engines, then Jumbo-64s, then X200-32s), so building through here changes no number.
+    (engines, then Jumbo-64s, then X200-32s), with the three nose cones last.
+
+    The nose cones are 0.2 t each and mass only: drag still reads the three engine circles
+    alone (#44, part 2).
 
     One stack, as the owner's craft is: no decouplers, nothing dropped, the payload on the
     middle tower (#44). Stage numbers only set the drain order, highest first:
@@ -55,8 +59,8 @@ def build_stack():
       stage 0  Twin Boar integrated propellant, drained last
     With nothing dropped the order changes no mass. The v20 notebook, which `ksp_sim` was
     ported from, also dropped the Jumbo-64s and X200-32s once empty; that gave the vehicle
-    about 1080 m/s it does not have (6198 against 5120 m/s). v18 drew from every tank in
-    proportion. The order of the tanks in a tower is assumed.
+    about 1080 m/s it did not have (6198 against 5120 m/s, before the nose cones). v18 drew
+    from every tank in proportion. The order of the tanks in a tower is assumed.
     """
     engines = [deepcopy(engine_boar) for _ in range(3)]
     for e in engines:
@@ -70,8 +74,10 @@ def build_stack():
     for t in x200s:
         t.stage, t.jettison_when_empty = 2, False
 
-    towers = [[engines[k], jumbos[2 * k], jumbos[2 * k + 1], x200s[k]] for k in range(3)]
-    part_list = engines + jumbos + x200s
+    cones = [deepcopy(nose_cone_mk7) for _ in range(3)]
+
+    towers = [[engines[k], jumbos[2 * k], jumbos[2 * k + 1], x200s[k], cones[k]] for k in range(3)]
+    part_list = engines + jumbos + x200s + cones
     cross_section_list = list(engines)  # only the three engine stacks face the airflow
     return towers, part_list, cross_section_list
 
@@ -114,6 +120,9 @@ def describe(towers, payload_kg: float, vehicle_length_m: float, g0: float) -> s
         if p.name in seen:
             continue
         seen[p.name] = True
+        if not isinstance(p, FuelTank):
+            rows.append(f"  {n} x {p.name:<30} dry {p.mass_kg / 1e3:5.1f} t  mass only")
+            continue
         fate = "dropped when empty" if p.jettison_when_empty else "kept"
         rows.append(f"  {n} x {p.name:<30} dry {p.mass_kg / 1e3:5.1f} t  propellant "
                     f"{propellant_capacity_kg(p) / 1e3:5.1f} t  stage {p.stage}  {fate}")
@@ -124,8 +133,8 @@ def describe(towers, payload_kg: float, vehicle_length_m: float, g0: float) -> s
     return "\n".join(
         [f"{len(towers)} towers, bottom to top: {tower_names} (tank order assumed)"]
         + rows
-        + [f"  payload and structure: {payload_kg / 1e3:.1f} t, one point mass",
-           "  not modelled: nose cones",
+        + [f"  payload: {payload_kg / 1e3:.1f} t, one point mass",
+           "  not modelled: the nose cones' effect on drag (Cd 0.2 on the three engine circles)",
            f"  pad {wet / 1e3:.1f} t, dry {dry / 1e3:.1f} t; moment of inertia from a "
            f"{vehicle_length_m:.0f} m uniform rod",
            f"  delta-v (vacuum Isp): {_delta_v_text(parts, payload_kg, g0)}"])
@@ -155,7 +164,7 @@ def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: fl
         d = tower[0].size.value
         x0 = (k - (len(towers) - 1) / 2.0) * d - d / 2.0
         y = BELL_HEIGHT_M
-        for p in tower:
+        for p in (q for q in tower if not isinstance(q, NoseCone)):
             h = _part_height_m(p)
             ax.add_patch(Rectangle((x0, y), d, h, facecolor=stage_colours.get(p.stage, "#dddddd"),
                                    edgecolor="black", hatch="//" if p.jettison_when_empty else None,
@@ -182,14 +191,18 @@ def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: fl
                         ha="right", va="center", fontsize=7,
                         arrowprops=dict(arrowstyle="-", color="#555555", linewidth=0.8))
             y += PAYLOAD_DRAW_HEIGHT_M
-        ax.add_patch(Polygon([(x0, y), (x0 + d, y), (x0 + d / 2.0, y + NOSE_CONE_HEIGHT_M)],
-                             closed=True, fill=False, linestyle="--", edgecolor="#aa0000"))
-        top = max(top, y + NOSE_CONE_HEIGHT_M)
+        for cone in (q for q in tower if isinstance(q, NoseCone)):
+            tip = (x0 + d / 2.0, y + NOSE_CONE_HEIGHT_M)
+            ax.add_patch(Polygon([(x0, y), (x0 + d, y), tip], closed=True, facecolor="#e8b4b4",
+                                 edgecolor="black", label="nose cone"))
+            if k == len(towers) - 1:
+                mid = y + NOSE_CONE_HEIGHT_M / 2.0
+                ax.annotate(f"{cone.name}\n{cone.mass_kg / 1e3:.1f} t, mass only (drag not modelled)",
+                            (x0 + d * 0.75, mid), xytext=(x0 + d + 1.0, mid), va="center", fontsize=7)
+            y += NOSE_CONE_HEIGHT_M
+        top = max(top, y)
 
     half_width = len(towers) * towers[0][0].size.value / 2.0
-    ax.annotate("nose cone x3: not in the model", (half_width, top - NOSE_CONE_HEIGHT_M - 0.5),
-                xytext=(half_width + 1.0, top - NOSE_CONE_HEIGHT_M - 0.5), va="center",
-                fontsize=7, color="#aa0000")
     ax.plot([-half_width - 0.6] * 2, [0.0, vehicle_length_m], color="#444444", linewidth=1)
     ax.text(-half_width - 0.8, vehicle_length_m, f"{vehicle_length_m:.0f} m: the rod\nthe moment of\n"
             "inertia assumes", ha="right", va="top", fontsize=7)
@@ -205,7 +218,7 @@ def draw_vehicle(fig, towers, payload_kg: float, vehicle_length_m: float, g0: fl
                  + "naive: tank height from propellant capacity, tank order assumed", fontsize=9)
     handles = [Patch(facecolor="white", edgecolor="black", hatch="//", label="dropped when empty")] if drops else []
     ax.legend(handles=handles
-              + [Patch(facecolor="white", edgecolor="#aa0000", linestyle="--", label="not modelled")]
+              + [Patch(facecolor="#e8b4b4", edgecolor="black", label="nose cone (mass only)")]
               + [Patch(facecolor=c, edgecolor="black", label=f"stage {s} (drain order, highest first)")
                  for s, c in sorted(stage_colours.items())],
               loc="lower left", fontsize=7)
