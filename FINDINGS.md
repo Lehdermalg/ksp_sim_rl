@@ -157,13 +157,64 @@ issues and PRs it links to.
      against `5b9f7c7`, give the same stable counts (0, 0 and 4 of 8), and 13 of the 24
      episodes are bit-identical. The other 11 end with 0.2–1.2 km/s less Δv left. In
      training, a burn now costs more propellant, which the reward's fuel term counts, so a run
-     diverges. A new control arm is needed on the final vehicle (Open).
+     diverges. A new control arm is needed on the final vehicle: link 9.
 
    **5c. `observed`: a failure without saturation** (from link 8's runs). Seed 2's curriculum
    peaks at 0.82 and σ never falls below 0.046, yet the run fails at epoch 77. Before #37, 5a
    found all 7 failures came after saturation; this one does not. So saturation is not
-   necessary for failure, and a σ floor raised to 0.06 alone (Open) would not have covered
+   necessary for failure, and a σ floor raised to 0.06 alone (link 9) would not have covered
    this run.
+9. `predicted` → scored, **7 of 9 hold; the σ floor is not adopted.** These are the new control
+   arm on the frozen physics and link 5's check with a σ floor of 0.06.
+   - **Runs:**
+     - `configs/circularise.toml`, seeds 1–3 (`env_seed` 100000, 200000, 300000), 400 epochs
+       × 16 episodes.
+     - **Control** at `05e1f1a`: one stack with nose cones, inertial attitude. Local
+       `runs/ctrl-s1..3`.
+     - **σ floor** at `70ba2ac` = `05e1f1a` + `sigma_lo` (#52), with `--sigma-lo 0.06`. Local
+       `runs/sig06-s1..3`.
+     - Predictions were written before the runs (#28 comment 2026-12-11).
+   - **Evaluation** (8 episodes, hardest starts, 4000 steps, σ 0; periapses below are altitudes):
+     - **Stable orbits:** control 0, 0, 0 of 8; σ floor 0, 0, 1 of 8. On target: 0 of 48.
+     - **Seed 2, both arms:** never burns (Δv spent 0); 6 crash and 2 decay. Their
+       `per_episode` is identical, because a policy that never thrusts flies the same
+       trajectory whatever σ trained it.
+     - **ctrl-s3:** "engine stays on". 6 of 8 burn the tank dry at full throttle, 5 of them
+       escaping. Its training escape share over epochs 100–399 is 0.21; every other run's is
+       ≤ 0.01.
+     - **sig06-s1:** 5 crash with throttle ≤ 19 % of the second half. 3 burn the whole second
+       half and sit at periapsis 52–56 km.
+     - **ctrl-s1 and sig06-s3 circularise inside the atmosphere.**
+       - ctrl-s1: e ≤ 0.07, periapsis 19–65 km, 0 of 8 stable.
+       - sig06-s3: e ≤ 0.02, periapsis 51–69 km, and 1 of 8 stable (at 86.5/75.9 km).
+       - They score 0.96 and 1.01 reward per step in evaluation.
+       - Both hold to the end in training; sig06-s3 is at 0.99.
+   - **Training:**
+     - The curriculum reaches 0.998 at epochs 50, 49 and 75 in the control, and 48, never
+       (max 0.762) and 51 with the floor.
+     - By link 1's definition the control fails in seeds 2 and 3, and the floor in seed 2.
+   - **Refuted:**
+     - "fewer runs end 'engine never lights' with the floor": 2 against 1;
+     - "the floor saturates later in each seed": seeds 1 and 3 saturate earlier.
+   - **The definition is too loose.** sig06-s3 counts as "engine never lights" because it
+     decays with the engine off, though it burned up to 568 m/s first. Counting only runs that
+     never burn still gives 1 against 1. From now on, "engine never lights" also requires
+     Δv spent < 50 m/s.
+   - **What it means:**
+     - On the frozen physics, the control flies 0/24 stable orbits, against link 8's 4/24 on
+       the old vehicle and attitude. Three seeds cannot separate the two.
+     - A σ floor does not move "engine never lights": seed 2 never burns in either arm. That
+       agrees with 5a and 5c: saturation, and so σ, is neither necessary nor sufficient.
+     - In two of the three runs that hold, the policy circularises inside the atmosphere and
+       the reward pays it almost in full. That is link 2 and L2 again, now on the frozen
+       physics.
+   - **Decision** (agreed before the runs):
+     - `sigma_lo` stays 0.03.
+     - The next arm is a smaller throttle dead-zone, or none, against this control.
+     - No arm reaches stable orbits reliably (1/48), so the reward step stays after #28
+       point 3.
+
+   (#28 comments 2026-12-11)
 
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
@@ -173,18 +224,14 @@ issues and PRs it links to.
   narrow one is not found.
 
 **Open:**
-- **first, the physics freeze** (ROADMAP, Stage 0):
-  - **the vehicle:** one stack (#46) with its three nose cones (#49, C3 link 5). Only parts
-    beyond the spreadsheet's empty mass (probe core, reaction wheels) are still unknown (#44);
-  - **the attitude:** inertial (#50, C2 link 8).
-
-  Then run a new control arm once, on the frozen physics: `configs/circularise.toml`, seeds
-  1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew the staged vehicle with the old
-  attitude and cannot be the control;
-- **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
-  of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against that
-  new control arm. 5b makes this the check for "engine never lights"; 5c says it cannot be the
-  whole answer;
+- **the physics freeze** (ROADMAP, Stage 0) is for the owner to declare. Link 9's control arm
+  ran at `05e1f1a`, the commit it should name. Only parts beyond the spreadsheet's empty mass
+  (probe core, reaction wheels) are still unknown (#44);
+- **the next arm:** a smaller throttle dead-zone, or none, against link 9's control. Seeds 1–3,
+  predictions written before training (link 9's decision);
+- the curriculum capped at 0.9, link 5's other check, is untested;
+- an escape penalty (link 6's next variable) for "engine stays on", which is back in ctrl-s3
+  (link 9);
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
   of a wide and a narrow term" (from L2);
