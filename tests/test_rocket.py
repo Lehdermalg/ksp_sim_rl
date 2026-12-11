@@ -8,7 +8,7 @@ from copy import deepcopy
 import numpy as np
 
 from ksp_sim.environment import Environment
-from ksp_sim.mathutil import normalize
+from ksp_sim.mathutil import normalize, wrap_pi
 from ksp_sim.parts import engine_boar, ft_Jumbo_64, ft_x200_32
 from ksp_sim.rocket import Rocket
 from tests.helpers import KERBIN, MU, R_K, TARGET_ALT, make_ship
@@ -116,6 +116,61 @@ class TestThrustGeometry(unittest.TestCase):
         self.ship.calculate_total_acceleration_mps2(KERBIN)
         to_centre = normalize(KERBIN.position_m - self.ship.position_m)
         self.assertGreater(float(np.dot(normalize(self.ship.acceleration_mps2), to_centre)), 0.999)
+
+
+class TestInertialAttitude(unittest.TestCase):
+    """#8: the integrated attitude is inertial. With no turn rate the vehicle keeps its direction
+    in space while it moves round the planet, so its angle from local vertical drifts at the
+    orbital rate. Until #8 a vehicle commanding zero rate turned with the local vertical for
+    free (about 0.19 deg/s at 75 km)."""
+
+    @staticmethod
+    def _up_angle(ship):
+        r = ship.position_m - KERBIN.position_m
+        return math.atan2(float(r[1]), float(r[0]))
+
+    def test_coasting_vehicle_keeps_its_inertial_attitude(self):
+        """REGRESSION (#8)."""
+        ship = make_ship()  # circular, 75 km
+        ship.throttle = 0.0
+        ship.thrust_angle = math.pi / 2.0  # prograde
+        versor0, angle0, up0 = ship.thrust_versor(KERBIN).copy(), ship.thrust_angle, self._up_angle(ship)
+        for _ in range(600):
+            ship.command_pitch_rate(0.0, 1.0)
+            ship.make_force_iteration(dt=1.0, planet=KERBIN)
+        swept = wrap_pi(self._up_angle(ship) - up0)
+        self.assertGreater(swept, math.radians(100.0))  # the vehicle went a third of the way round
+        np.testing.assert_allclose(ship.thrust_versor(KERBIN), versor0, atol=1e-12)
+        self.assertAlmostEqual(wrap_pi(angle0 - ship.thrust_angle), swept, delta=1e-9)
+
+    def test_holding_prograde_takes_the_orbital_rate(self):
+        """REGRESSION (#8): prograde turns at v_t / r. Zero rate falls behind it; turning at
+        that rate keeps up."""
+        omega = KERBIN.orbital_velocity_mps(altitude_m=TARGET_ALT) / (R_K + TARGET_ALT)
+
+        def off_prograde_after(seconds, rate_radps):
+            ship = make_ship()
+            ship.throttle = 0.0
+            ship.thrust_angle = math.pi / 2.0
+            ship.pitch_rate_radps = rate_radps
+            for _ in range(seconds):
+                ship.command_pitch_rate(rate_radps / ship.max_pitch_rate_radps, 1.0)
+                ship.make_force_iteration(dt=1.0, planet=KERBIN)
+            prograde = math.atan2(ship.velocity_r_fi_mps[1], ship.velocity_r_fi_mps[0])
+            return math.degrees(wrap_pi(ship.thrust_angle - prograde))
+
+        self.assertAlmostEqual(off_prograde_after(60, 0.0), -math.degrees(omega * 60.0), delta=0.1)
+        self.assertAlmostEqual(off_prograde_after(60, omega), 0.0, delta=0.1)
+
+    def test_angle_from_vertical_is_local_wherever_the_vehicle_is(self):
+        ship = make_ship()
+        ship.position_m = np.array([0.0, R_K + TARGET_ALT])  # a quarter of the way round
+        ship.velocity_mps = np.array([-KERBIN.orbital_velocity_mps(altitude_m=TARGET_ALT), 0.0])
+        ship.thrust_angle = 0.0
+        np.testing.assert_allclose(ship.thrust_versor(KERBIN), [0.0, 1.0], atol=1e-12)  # radially out
+        ship.thrust_angle = math.pi / 2.0
+        np.testing.assert_allclose(ship.thrust_versor(KERBIN), [-1.0, 0.0], atol=1e-12)  # prograde
+        self.assertAlmostEqual(ship.thrust_angle, math.pi / 2.0, delta=1e-12)
 
 
 class TestSteeringAuthority(unittest.TestCase):
