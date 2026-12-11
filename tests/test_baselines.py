@@ -101,9 +101,10 @@ class TestScriptedMission(unittest.TestCase):
         overshot the main burn in one 1 s step and needed a second burn: 3 in all. Training
         runs at dt = 1, so the baseline must fly it.
 
-        Delta-v left: 1622 m/s for the one-stack vehicle (#44). The bound was 2000 m/s while the
-        vehicle dropped 30 t of empty tanks and ended with 2702, 700 m/s of margin; 1200 leaves
-        about 400. The bound guards against running dry, as at 0 m/s left above."""
+        Delta-v left: 1603 m/s for the one-stack vehicle with its nose cones (#44). The bound was
+        2000 m/s while the vehicle dropped 30 t of empty tanks and ended with 2702, 700 m/s of
+        margin; 1200 leaves about 400. The bound guards against running dry, as at 0 m/s left
+        above."""
         ship, burns = self._flight(dt=1.0)
         self.assertFalse(ship.crashed)
         r_target = KERBIN.radius_m + TARGET_ALT

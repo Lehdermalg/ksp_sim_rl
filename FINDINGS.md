@@ -173,8 +173,9 @@ issues and PRs it links to.
   narrow one is not found.
 
 **Open:**
-- **first, settle the vehicle:** #44's part 2 (the nose-cone and other masses the model lacks)
-  waits for the craft's numbers. Then run a new control arm once, on the final vehicle:
+- **first, settle the vehicle:** #44's part 2 adds the three nose cones (C3, link 5). Only
+  parts beyond the spreadsheet's empty mass (probe core, reaction wheels) are still unknown.
+  Then run a new control arm once, on the final vehicle:
   `configs/circularise.toml`, seeds 1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew
   the staged vehicle and cannot be the control after #46;
 - **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
@@ -199,7 +200,9 @@ issues and PRs it links to.
    - 2 burns in orbit at each dt;
    - ra/rp 75.04–75.06 / 74.94–74.97 km;
    - 2699–2702 m/s left, on the vehicle that dropped 30 t of empty tanks. As one stack (#44):
-     1624 and 1622 m/s at dt 0.5 and 1 (standard gravity, #48), still 2 burns, 75.06/74.94 and 75.04/74.95 km.
+     1624 and 1622 m/s at dt 0.5 and 1 (standard gravity, #48), still 2 burns, 75.06/74.94 and
+     75.04/74.95 km. With its three nose cones (#44, part 2): 1602 and 1603 m/s, 2 burns,
+     75.05/74.95 and 75.05/74.96 km.
 
    (#22, #25; #33 review; #44)
 4. `observed` → fixed: from above target, the velocity law costs 1.9–13× the Hohmann Δv
@@ -223,6 +226,8 @@ issues and PRs it links to.
    - As one stack (#44), on top of #38: 8/8 using 73–449 m/s and 64/64 using 31–538 m/s. The
      49 episodes that never staged are bit-identical; the 23 that did changed by −2.6 % to
      +0.3 %.
+   - With the nose cones (#44, part 2, 0.6 t): the same ranges, 8/8 and 64/64. Every episode
+     changed, by −3.7 % to +1.4 %.
 
    This is the scripted bar for Gate 0a (`ROADMAP.md`). Measured by the laptop session and
    reproduced by the cloud session. (#33 review) A test now pins it on `evaluate`'s first three
@@ -294,7 +299,15 @@ issues and PRs it links to.
    link 3 compares stands; the Δv left was 1080 m/s too high. That Δv left is the craft's
    return and assisted landing after it releases its 10 t payload (owner, #44). Predicted on
    #44 before the change: mission Δv 3460–3550 m/s (missed: unchanged), Δv left 1550–1700
-   (hit). (#44)
+   (hit).
+
+   Part 2 added the three nose cones the model lacked: Protective Rocket Nose Cone Mk7,
+   2.5 m, 0.2 t each, mass only (drag still reads the engine circles). Pad 408.1 t, dry
+   72.1 t, one-stack Δv 5100 m/s (standard gravity, #48). The mission spends 3445 m/s at dt 0.5 and 1 and ends with
+   1602–1603 m/s left. Predicted on #44: 3443–3456 m/s (hit), 1590–1605 m/s left (hit); 8/8
+   and 64/64 (hit); every evaluation episode changes (hit), each within ±2 % (missed: seed
+   424244, −3.7 %, 137.6 → 132.5 m/s). Parts beyond the spreadsheet's empty mass (probe
+   core, reaction wheels) are not known and not modelled. (#44)
 
 **Lessons**
 - **L4.** "Can RL find something cheaper?" needs a bar from the same simulator: the best
