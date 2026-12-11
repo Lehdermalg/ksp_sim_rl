@@ -173,11 +173,14 @@ issues and PRs it links to.
   narrow one is not found.
 
 **Open:**
-- **first, settle the vehicle:** #44's part 2 adds the three nose cones (C3, link 5). Only
-  parts beyond the spreadsheet's empty mass (probe core, reaction wheels) are still unknown.
-  Then run a new control arm once, on the final vehicle:
-  `configs/circularise.toml`, seeds 1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew
-  the staged vehicle and cannot be the control after #46;
+- **first, the physics freeze** (ROADMAP, Stage 0):
+  - **the vehicle:** one stack (#46) with its three nose cones (#49, C3 link 5). Only parts
+    beyond the spreadsheet's empty mass (probe core, reaction wheels) are still unknown (#44);
+  - **the attitude:** inertial (#50, C2 link 8).
+
+  Then run a new control arm once, on the frozen physics: `configs/circularise.toml`, seeds
+  1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew the staged vehicle with the old
+  attitude and cannot be the control;
 - **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
   of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against that
   new control arm. 5b makes this the check for "engine never lights"; 5c says it cannot be the
@@ -274,9 +277,23 @@ issues and PRs it links to.
      +6.1 m/s, except seed 424244, which is 45.9 m/s cheaper (137.6 → 91.7) because its burns
      fall at different times.
 
+   Those figures are at `8ae5ffb`, before the nose cones (#49) and g0 (#48). Re-measured on
+   `main` at `08bee2c` with and without the change, with the same settings and Δv as
+   `dv_spent_mps` (#50 review):
+   - **Mission, seed 0, dt 0.1 / 0.5 / 1 / 2:** still 2 burns in orbit. Δv was 3444.2 / 3444.9 /
+     3444.2 / 3444.6 m/s and is now 3444.5 / 3444.7 / 3446.2 / 3444.8, at most 2.0 m/s apart. Δv
+     left is 1600.5–1602.1 m/s, and ra/rp 75.02–75.06 / 74.93–75.00 km.
+   - **Seeds 424242–424249:** 8/8 on target, 73.7–448.2 m/s, total 1789 (was 73.3–448.8, total
+     1827).
+   - **Seeds 1000–1063:** 64/64 on target, 31.2–538.6 m/s, total 18 877 (was 31.1–537.9, total
+     18 869).
+   - **Per episode:** all 72 change; 28 are cheaper and 44 dearer. All are within −9.6 to
+     +6.0 m/s, except 424244 again: 132.5 → 91.6 m/s.
+
    Training sees the change. A policy that holds an attitude now has to turn at the orbital
    rate, and the observed pitch rate is inertial. So this is a physics change, and it belongs
-   before the freeze. (#8)
+   before the physics freeze (ROADMAP, Stage 0). Runs before and after it are not comparable,
+   so C1's control arm waits for it. (#8)
 
 **Lessons**
 - **L3.** Every controller fix was found by sweeping dt and the starting states, not by the

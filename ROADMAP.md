@@ -40,6 +40,15 @@ work: two good manoeuvres can average to a bad one.
 
 ## Stage 0: one fixed rocket in the 2-D simulator *(current)*
 The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
+- **The physics freeze:** C1's control arm and Gate 0a's runs train on physics that then stays
+  fixed, so that each comparison after it changes one variable.
+  - **In it:** velocity Verlet (#17, #20); the vehicle as one stack (#46) with its three nose
+    cones (#49); the inertial attitude (#8, #50). `dv_spent_mps` and g0 (#42, #48) are
+    bookkeeping, and no training input reads them.
+  - **Still open:** parts beyond the spreadsheet's empty mass, such as a probe core or reaction
+    wheels (#44).
+  - **Declared by the owner,** as a line under *Changes* naming the commit. After it, a physics
+    change needs a new control arm and the scripted bar re-measured. (Chains C1 and C2)
 - **Gate 0a, circularisation:** a learned policy flies stable orbits with both apsides within
   ±5 km of 75 km, from the hardest starts.
   - **The bar:** ≥ 6/8 evaluation episodes on **each of 3 seeds named before training**, all
@@ -54,7 +63,8 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   - **The scripted bar:** on exactly that evaluation (`main` at `8dd7d04`), the scripted
     controller meets the gate: 8/8 within ±5 km, using 73–461 m/s. On seeds 1000–1063 it
     flies 64/64, using 114–537 m/s; with #38, 31–537 m/s. As one stack (#44): 73–449 and
-    31–538 m/s, unchanged with the nose cones. Δv is integrated thrust, as `evaluate` reports it
+    31–538 m/s, unchanged with the nose cones. With the inertial attitude (#50): 73.7–448.2
+    and 31.2–538.6 m/s. Δv is integrated thrust, as `evaluate` reports it
     (`dv_spent_mps`, #42): the first report undercounted staging (C2, link 6).
     So the gate can be flown in this simulator, as CLAUDE.md's Verification rule asks. (Chain
     C2, links 5–7)
@@ -70,7 +80,8 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   mission from the pad. On `main` at `8dd7d04`, seed 0, the mission flies dt 0.1, 0.2, 0.5, 1.0 and 2.0 with 2 burns in orbit each. It ends at ra/rp
   75.04–75.06 / 74.94–74.97 km, with 2699–2702 m/s left. That vehicle dropped 30 t of empty
   tanks the craft keeps; as one stack it ends with 1622–1624 m/s left at dt 1 and 0.5 (#44,
-  #48), and with its three nose cones 1602–1603 m/s (#44).
+  #48), and with its three nose cones 1602–1603 m/s (#44). With the inertial attitude: 1600.5–1602.1
+  m/s at dt 0.1–2, still 2 burns (#50).
   (#20, #21, #25; chain C2)
 
 ## Track B: a family of skills in 2-D, a cheap testbed for the mission layer
@@ -216,7 +227,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 
 ## Changes
 - 2026-12-11: the attitude is inertial (#8). The scripted bars still hold: 8/8 and 64/64 on
-  target, with Δv within a few m/s per episode. Details in FINDINGS C2, link 8.
+  target, 73.7–448.2 and 31.2–538.6 m/s. Per episode, Δv moves by −9.6 to +6.0 m/s, except one
+  41 m/s cheaper. Stage 0 now names the physics freeze. Details in FINDINGS C2, link 8.
 - 2026-12-11: the vehicle wears its three nose cones, 0.2 t each, mass only (#44, part 2): pad
   408.1 t, one-stack Δv 5100 m/s. Gate 0a's scripted bar keeps 8/8 and 64/64 and its ranges.
 - 2026-12-11: Δv left uses standard gravity, not Kerbin's: 0.0375 % lower, 5120 m/s at full

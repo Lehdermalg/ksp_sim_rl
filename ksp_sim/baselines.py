@@ -261,6 +261,9 @@ def run_scripted_episode(dt: float = 1.0, max_steps: int = 1500, seed: int = 0,
     v_circ = env.planet.orbital_velocity_mps(altitude_m=env.target_alt_m)
     env.ship.position_m = np.array([env.planet.radius_m + env.target_alt_m, 0.0])
     env.ship.velocity_mps = np.array([0.0, v_circ * velocity_factor])
+    # the attitude is inertial (#8): point straight up again from the new position, not from the
+    # one `Environment.reset` used
+    env.ship.thrust_angle = 0.0
     env.ship.calculate_properties(planet=env.planet)
     env.ship.calculate_ra_rp(planet=env.planet)
     env.calculate_current_observations()
