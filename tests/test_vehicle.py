@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
+from ksp_sim.constants import standard_gravity_mps2
 from ksp_sim.environment import Environment
 from ksp_sim.parts import RocketMotor
 from ksp_sim.vehicle import build_stack, delta_v_mps, describe, main
@@ -57,17 +58,17 @@ class TestStack(unittest.TestCase):
         The v20 port dropped the Jumbo-64s and X200-32s: about 1080 m/s more than the craft has."""
         env = _env()
         parts = env.ship.part_list
-        one_stack = delta_v_mps(parts, env.ship.mass_kg, env.planet.g, drop=False)
+        one_stack = delta_v_mps(parts, env.ship.mass_kg, standard_gravity_mps2, drop=False)
         self.assertAlmostEqual(one_stack, env.ship.dv_remaining_mps(env.planet), delta=0.5)
-        self.assertEqual(delta_v_mps(parts, env.ship.mass_kg, env.planet.g, drop=True), one_stack)
+        self.assertEqual(delta_v_mps(parts, env.ship.mass_kg, standard_gravity_mps2, drop=True), one_stack)
         v20 = [p.jettison_when_empty or p.stage > 0 for p in parts]
         for p, flag in zip(parts, v20):
             p.jettison_when_empty = flag
-        self.assertGreater(delta_v_mps(parts, env.ship.mass_kg, env.planet.g, drop=True), one_stack + 900.0)
+        self.assertGreater(delta_v_mps(parts, env.ship.mass_kg, standard_gravity_mps2, drop=True), one_stack + 900.0)
 
     def test_description_totals(self):
         env = _env()
-        text = describe(env.towers, env.ship.mass_kg, env.ship.vehicle_length_m, env.planet.g)
+        text = describe(env.towers, env.ship.mass_kg, env.ship.vehicle_length_m, standard_gravity_mps2)
         self.assertIn("pad 407.5 t, dry 71.5 t", text)
         self.assertIn("not modelled: nose cones", text)
         self.assertIn("6 x Rockomax Jumbo-64 Fuel Tank", text)
@@ -82,7 +83,7 @@ class TestDrawing(unittest.TestCase):
 
         env = _env()
         backend = matplotlib.get_backend()
-        ax = draw_vehicle(Figure(), env.towers, env.ship.mass_kg, env.ship.vehicle_length_m, env.planet.g)
+        ax = draw_vehicle(Figure(), env.towers, env.ship.mass_kg, env.ship.vehicle_length_m, standard_gravity_mps2)
         self.assertEqual(matplotlib.get_backend(), backend, "drawing changed the backend")
         parts = [p for p in ax.patches if p.get_label() == "part"]
         self.assertEqual(len(parts), 12)

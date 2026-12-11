@@ -425,9 +425,17 @@ class TestDeltaVSpent(unittest.TestCase):
         self._burn(ship, 60.0)
         expected = self._exhaust_velocity() * math.log(m0 / ship.total_mass_kg)
         self.assertAlmostEqual(ship.dv_spent_mps / expected, 1.0, delta=1e-4)
-        # with nothing dropped, the difference of dV left agrees too, up to its use of the
-        # planet's surface gravity (9.8103) where Isp is defined with standard gravity (9.80665)
-        self.assertAlmostEqual(ship.dv_spent_mps / (dv_left0 - ship.dv_remaining_mps(KERBIN)), 1.0, delta=5e-4)
+        # with nothing dropped, the difference of dV left agrees too (#42)
+        self.assertAlmostEqual(ship.dv_spent_mps / (dv_left0 - ship.dv_remaining_mps(KERBIN)), 1.0, delta=1e-4)
+
+    def test_dv_left_is_the_rocket_equation(self):
+        """REGRESSION (#48): `dv_remaining_mps` took Isp times the planet's surface gravity
+        (Kerbin's 9.8103 m/s^2), but Isp is defined with standard gravity, 9.80665 m/s^2. The
+        engine's own thrust over mass flow implies 9.8065. So dV left read 0.0375 % high: 1.9 m/s
+        on the full 5122, 0.6 m/s on the mission's 1622 left."""
+        ship = make_ship(alt_m=300.0e3)
+        expected = self._exhaust_velocity() * math.log(ship.total_mass_kg / ship.total_dry_mass_kg)
+        self.assertAlmostEqual(ship.dv_remaining_mps(KERBIN) / expected, 1.0, delta=1e-4)
 
     def test_counts_what_a_dropped_stage_burned(self):
         """REGRESSION (#42): `initial dV - dv_remaining_mps` loses the propellant a dropped stage

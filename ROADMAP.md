@@ -69,7 +69,7 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
 - **Already met:** the scripted baseline flies both tasks: circularisation as above, and the
   mission from the pad. On `main` at `8dd7d04`, seed 0, the mission flies dt 0.1, 0.2, 0.5, 1.0 and 2.0 with 2 burns in orbit each. It ends at ra/rp
   75.04–75.06 / 74.94–74.97 km, with 2699–2702 m/s left. That vehicle dropped 30 t of empty
-  tanks the craft keeps; as one stack it ends with 1622–1625 m/s left at dt 1 and 0.5 (#44).
+  tanks the craft keeps; as one stack it ends with 1622–1624 m/s left at dt 1 and 0.5 (#44, #48).
   (#20, #21, #25; chain C2)
 
 ## Track B: a family of skills in 2-D, a cheap testbed for the mission layer
@@ -214,6 +214,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-11: Δv left uses standard gravity, not Kerbin's: 0.0375 % lower, 5120 m/s at full
+  load (#48).
 - 2026-12-10: `evaluate` reports Gate 0a's Δv as `dv_spent_mps` (#42).
 - 2026-12-10: Gate 0a's measurement exists: `evaluate` reports `on_target` (#36).
 - 2026-12-10: the vehicle is one stack, as the craft is: nothing is dropped (#44). Gate 0a's

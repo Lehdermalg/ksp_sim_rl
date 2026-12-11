@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu
+from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu, standard_gravity_mps2
 from ksp_sim.mathutil import cross2d, normalize, wrap_pi
 from ksp_sim.parts import FuelTank, RocketMotor
 from ksp_sim.physics import drag_mps2
@@ -168,7 +168,8 @@ class Rocket(object):
         if not isp_list or self.total_mass_kg <= 0.0 or self.total_dry_mass_kg <= 0.0:
             return 0.0
         avg_isp = statistics.mean(isp_list)
-        return avg_isp * planet.g * math.log(self.total_mass_kg / self.total_dry_mass_kg)
+        # Isp x standard gravity is the exhaust velocity; the planet's own gravity does not enter (#48)
+        return avg_isp * standard_gravity_mps2 * math.log(self.total_mass_kg / self.total_dry_mass_kg)
 
     # ---------------------------------------------------------------- throttle
     def set_throttle(self, v: float):

@@ -199,7 +199,7 @@ issues and PRs it links to.
    - 2 burns in orbit at each dt;
    - ra/rp 75.04–75.06 / 74.94–74.97 km;
    - 2699–2702 m/s left, on the vehicle that dropped 30 t of empty tanks. As one stack (#44):
-     1625 and 1622 m/s at dt 0.5 and 1, still 2 burns, 75.06/74.94 and 75.04/74.95 km.
+     1624 and 1622 m/s at dt 0.5 and 1 (standard gravity, #48), still 2 burns, 75.06/74.94 and 75.04/74.95 km.
 
    (#22, #25; #33 review; #44)
 4. `observed` → fixed: from above target, the velocity law costs 1.9–13× the Hohmann Δv
@@ -243,6 +243,15 @@ issues and PRs it links to.
    31.2–536.7, at most 0.14 m/s apart. **Hit.** On the one-stack vehicle (`8ae5ffb`):
    73.3–449.3 m/s (median 150.0) on seeds 424242–424249, 31.2–538.4 (median 303.5) on
    1000–1063, and the mission 3442.6 / 3445.1 m/s at dt 0.5 / 1. (#42)
+
+   **Δv left used Kerbin's gravity (fixed in #48).** `dv_remaining_mps` took Isp × 9.8103
+   (Kerbin's surface gravity). Isp is defined with standard gravity, 9.80665, and the Twin
+   Boar's thrust over mass flow implies 9.8065. So every Δv left before #48 read 0.0375 % high:
+   5122 → 5120 m/s at full load, about 1 m/s on the staged mission's 2699–2702, which are kept
+   as measured. With the fix, Δv spent equals the drop in Δv left to within 0.01 m/s on all
+   72 scripted evaluation episodes, as #42 first asked. The mission now ends with 1624.4 /
+   1621.8 m/s left at dt 0.5 / 1, instead of 1625.0 / 1622.4. Δv spent and the orbits are
+   unchanged. (#48)
 7. `observed`: after #38, 97 % of the scripted Δv on the 72 evaluation episodes is spent before
    the hand-over, by the velocity law lifting a periapsis that starts in the air (71 of 72
    starts). An impulsive, drag-free two-burn estimate puts the scripted cost at a median 1.23×
@@ -278,9 +287,10 @@ issues and PRs it links to.
 5. `observed` → fixed: the simulated vehicle was not the craft. The v20 notebook, which
    `ksp_sim` was ported from, dropped the six Jumbo-64s and three X200-32s once empty. The
    craft is one stack with no decouplers (owner, #44); v18 dropped nothing either. That gave
-   the model 6200 m/s against the craft's 5122 (vacuum Isp, full load). As one stack, the
+   the model 6198 m/s against the craft's 5120 (vacuum Isp, full load; 6200 and 5122 before
+   #48 fixed g0). As one stack, the
    scripted mission (seed 0, dt 0.5 and 1, 2500 s) costs the same, 3443–3446 m/s against
-   3446–3447, and ends with 1622–1625 m/s left instead of 2699–2702. So the ~3450 m/s that
+   3446–3447, and ends with 1622–1624 m/s left instead of 2699–2702. So the ~3450 m/s that
    link 3 compares stands; the Δv left was 1080 m/s too high. That Δv left is the craft's
    return and assisted landing after it releases its 10 t payload (owner, #44). Predicted on
    #44 before the change: mission Δv 3460–3550 m/s (missed: unchanged), Δv left 1550–1700
