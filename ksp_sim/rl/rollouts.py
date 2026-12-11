@@ -18,6 +18,9 @@ def collect(
     gae_lambda: float = 0.95,
     base_seed: int = 0,
     sigma: float = None,
+    start_alt_m: float = None,
+    start_other_apsis_alt_m: float = None,
+    reward_k_scale: float = 1.0,
     verbose: bool = False,
 ):
     """Run `n_episodes`, return `(batch, stats)`.
@@ -42,6 +45,9 @@ def collect(
             max_steps=max_steps,
             progress_signal=progress_signal,
             sigma=sigma,
+            start_alt_m=start_alt_m,
+            start_other_apsis_alt_m=start_other_apsis_alt_m,
+            reward_k_scale=reward_k_scale,
             seed=base_seed + 1000 * epoch + episode,
             epoch=epoch,
             episode=episode,

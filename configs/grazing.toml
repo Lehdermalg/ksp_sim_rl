@@ -1,0 +1,38 @@
+# Circularisation from one fixed grazing start, for comparisons of the reward (#28).
+#
+# Scope: every episode starts horizontal at 75 km with its periapsis at the surface
+# (0.970 x circular velocity), the apoapsis of a trajectory that hits Kerbin within half an
+# orbit. The scripted controller circularises it with one ~70 m/s burn at 75.0/75.0 km.
+# No curriculum and a constant sigma: both would otherwise read the reward (FINDINGS C1, L1),
+# so a run that changes only `reward_k_scale` changes one variable. dt = 1 s; 1200-step
+# episodes. Everything else is configs/circularise.toml.
+
+epochs = 400
+episodes_per_epoch = 16
+max_steps = 1200
+dt = 1.0
+
+algo = "ppo"
+discount_factor = 0.99
+gae_lambda = 0.95
+ppo_clip = 0.2
+ppo_passes = 6
+minibatch = 512
+value_coef = 0.5
+
+learning_rate = 2.0e-3
+clipnorm = 0.5
+
+hidden = 64
+layers = 2
+
+curriculum_ema = 0.3
+save_every = 20
+
+start_alt_m = 75000.0
+start_other_apsis_alt_m = 0.0
+sigma = 0.06                 # between the schedule's 0.12 and 0.03, geometrically
+reward_k_scale = 1.0         # the arms set 1, 10 and 100 with --reward-k-scale
+
+seed = 9171
+env_seed = 0

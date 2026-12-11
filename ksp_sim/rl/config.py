@@ -42,6 +42,14 @@ class TrainConfig:
     # --- curriculum ---
     curriculum_ema: float = 0.3    # smoothing of the per-step reward that drives the curriculum
 
+    # --- fixed conditions (#28): each, when set, replaces what the curriculum would choose ---
+    # The curriculum and sigma both read the reward (FINDINGS C1, L1), so a reward comparison is
+    # one variable only with the start and sigma fixed.
+    start_alt_m: float = None      # a fixed start, horizontal at this altitude (one apsis)
+    start_other_apsis_alt_m: float = None  # the other apsis of that start; None = circular
+    sigma: float = None            # constant exploration noise in place of the schedule
+    reward_k_scale: float = 1.0    # multiplies both reward k: width ~213 km / sqrt(scale)
+
     # --- bookkeeping ---
     save_every: int = 20
     verbose_every: int = 25        # print one line per episode every N epochs (0 = never)

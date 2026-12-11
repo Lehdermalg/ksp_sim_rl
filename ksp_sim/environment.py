@@ -57,6 +57,16 @@ def start_altitude_noise_m(mean_step_reward, rng, target_alt_m: float) -> float:
     return float(rng.uniform(-cap, cap))
 
 
+def fixed_start_state(planet, start_alt_m: float, other_apsis_alt_m: float = None):
+    """Position and velocity for a horizontal start at `start_alt_m`, on the orbit whose other
+    apsis is at `other_apsis_alt_m` (None: circular). Vis-viva with both apsides known:
+    v^2 = 2 mu r2 / (r1 (r1 + r2))."""
+    r1 = planet.radius_m + float(start_alt_m)
+    r2 = r1 if other_apsis_alt_m is None else planet.radius_m + float(other_apsis_alt_m)
+    v0 = math.sqrt(2.0 * planet.gravitational_parameter * r2 / (r1 * (r1 + r2)))
+    return np.array([r1, 0.0]), np.array([0.0, v0])
+
+
 class Environment(object):
     OBS_DIM = 11
 
@@ -74,6 +84,9 @@ class Environment(object):
         reinforcement_learning: bool = True,
         progress_signal=None,
         sigma: float = None,
+        start_alt_m: float = None,
+        start_other_apsis_alt_m: float = None,
+        reward_k_scale: float = 1.0,
         seed: int = None,
         record_table: bool = False,
         max_pitch_rate_dps: float = 5.0,
@@ -96,6 +109,7 @@ class Environment(object):
         self.record_table = record_table
         self.progress_signal = progress_signal
         self.sigma = exploration_sigma(progress_signal) if sigma is None else float(sigma)
+        self.reward_k_scale = float(reward_k_scale)
 
         self.planet = Planets.Kerbin.value
         self.target_alt_m = target_alt_m
@@ -109,6 +123,11 @@ class Environment(object):
             # on the pad: at rest, engines off, pointing straight up
             position_m = np.array([self.planet.radius_m, 0.0])
             velocity_mps = np.array([0.0, 0.0])
+        elif start_alt_m is not None:
+            # a fixed start, no curriculum: horizontal at `start_alt_m`, which is one apsis; the
+            # other is at `start_other_apsis_alt_m` (the same altitude when None: circular).
+            # Apoapsis 75 km with the other apsis at 0 km is the grazing start (#28).
+            position_m, velocity_mps = fixed_start_state(self.planet, start_alt_m, start_other_apsis_alt_m)
         else:
             alt0 = self.target_alt_m + start_altitude_noise_m(progress_signal, self.rng, self.target_alt_m)
             alt0 = max(alt0, 5.0e3)
@@ -201,6 +220,7 @@ class Environment(object):
             r_periapsis=ship.r_periapsis,
             planet_radius_m=self.planet.radius_m,
             target_alt_m=self.target_alt_m,
+            k_scale=self.reward_k_scale,
         )
         fuel0 = ship.initial_fuel_mass_kg if ship.initial_fuel_mass_kg > 0 else 1.0
         fuel_frac = np.clip(ship.total_fuel_mass_kg / fuel0, 0.0, 1.0)

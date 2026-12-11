@@ -18,8 +18,9 @@ It answers the questions the training curve cannot:
   `dv_left_mps` answers a different question, how much is left, and a difference of two
   `dv_left_mps` values undercounts any flight that drops parts.
 
-Writes `eval-<weights>.json` into the run directory, and with `--plot` the first episode's
-flight figure as `eval-<weights>-episode0.png`.
+Writes `eval-<weights>.json` (with `--start config`, `eval-<weights>-fixed-start.json`) into
+the run directory, and with `--plot` the first episode's flight figure as
+`eval-<weights>-episode0.png`.
 """
 
 import argparse
@@ -86,10 +87,25 @@ def _weights_name(weights: str) -> str:
 
 
 def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: int = 4000,
-             seed: int = 424242, plot: bool = False, band_km: float = 5.0) -> dict:
+             seed: int = 424242, plot: bool = False, band_km: float = 5.0,
+             start: str = "hardest") -> dict:
+    """`start` is "hardest", the full curriculum start distribution, or "config", the run's
+    fixed start (`start_alt_m`). At sigma 0 a fixed start flies the same episode every time,
+    so one episode says all there is."""
     from ksp_sim.rl.model import build_model
 
     config = TrainConfig.load(os.path.join(run_dir, "config.json"))
+    if start == "config":
+        if config.start_alt_m is None:
+            raise ValueError(f"{run_dir} was trained without a fixed start; use start='hardest'")
+        start_kwargs = {"start_alt_m": config.start_alt_m,
+                        "start_other_apsis_alt_m": config.start_other_apsis_alt_m}
+        start_distribution = (f"fixed: {config.start_alt_m / 1e3:g} km, other apsis "
+                              f"{'circular' if config.start_other_apsis_alt_m is None else f'{config.start_other_apsis_alt_m / 1e3:g} km'}")
+    elif start == "hardest":
+        start_kwargs, start_distribution = {}, "hardest curriculum level"
+    else:
+        raise ValueError(f"start must be 'hardest' or 'config', not {start!r}")
     weights = weights or "latest.weights.h5"
     model = build_model(hidden=config.hidden, layers=config.layers)
     model.load_weights(os.path.join(run_dir, weights))
@@ -97,7 +113,8 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
     episodes_out = []
     for k in range(episodes):
         env = Environment(model=model, reinforcement_learning=True, dt=config.dt, max_steps=max_steps,
-                          progress_signal=HARDEST, sigma=0.0, seed=seed + k, record_table=plot and k == 0)
+                          progress_signal=HARDEST, sigma=0.0, seed=seed + k, record_table=plot and k == 0,
+                          reward_k_scale=config.reward_k_scale, **start_kwargs)
         ship, planet = env.ship, env.planet
         v_circ0 = planet.orbital_velocity_mps(altitude_m=ship.current_alt_m)
         start_vf = ship.norm_velocity_mps / v_circ0
@@ -133,7 +150,8 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         "max_steps": max_steps,
         "dt": config.dt,
         "sigma": 0.0,
-        "start_distribution": "hardest curriculum level",
+        "start_distribution": start_distribution,
+        "reward_k_scale": config.reward_k_scale,
         "target_alt_km": round(float(env.target_alt_m) / 1e3, 3),
         "band_km": band_km,
         "stable_orbits": sum(e["stable_orbit"] for e in episodes_out),
@@ -145,7 +163,8 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
     }
     if plot:
         summary["figure"] = figure
-    out = os.path.join(run_dir, f"eval-{_weights_name(weights)}.json")
+    suffix = "" if start == "hardest" else "-fixed-start"
+    out = os.path.join(run_dir, f"eval-{_weights_name(weights)}{suffix}.json")
     json.dump(summary, open(out, "w"), indent=2)
     return summary
 
@@ -160,15 +179,17 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int, default=424242)
     p.add_argument("--band-km", type=float, default=5.0,
                    help="on target: both apsides within this of the target altitude (Gate 0a: 5)")
+    p.add_argument("--start", choices=["hardest", "config"], default="hardest",
+                   help="hardest: the full start distribution; config: the run's fixed start")
     p.add_argument("--plot", action="store_true",
                    help="save the first episode's flight figure into the run dir (needs the viz extra)")
     args = p.parse_args(argv)
     s = evaluate(args.run_dir, args.weights, args.episodes, args.max_steps, args.seed, args.plot,
-                 args.band_km)
+                 args.band_km, args.start)
 
     print(f"{s['stable_orbits']}/{s['episodes']} stable orbits, {s['on_target_orbits']}/{s['episodes']} "
           f"on target (both apsides within {s['band_km']:g} km of {s['target_alt_km']:g} km) "
-          f"after {s['max_steps']} steps; dV spent {s['dv_spent_mps']['min']}/{s['dv_spent_mps']['median']}/"
+          f"after {s['max_steps']} steps from {s['start_distribution']}; dV spent {s['dv_spent_mps']['min']}/{s['dv_spent_mps']['median']}/"
           f"{s['dv_spent_mps']['max']} m/s (min/median/max), "
           f"mean reward/step {s['mean_reward_per_step']}, mean dV left {s['mean_dv_left_mps']} m/s")
     for e in s["per_episode"]:
