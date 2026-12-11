@@ -261,6 +261,22 @@ issues and PRs it links to.
    the hand-over, by the velocity law lifting a periapsis that starts in the air (71 of 72
    starts). An impulsive, drag-free two-burn estimate puts the scripted cost at a median 1.23×
    and at most 11× (seed 1005, 62.5 km). It is a reference, not a bound: it ignores drag. (#38)
+8. `observed` → fixed: the integrated attitude was measured from local vertical, so a vehicle
+   commanding zero turn rate turned with the local vertical for free, at the orbital rate
+   (0.19 °/s at 75 km). The attitude is now inertial, and the angle from vertical is derived
+   from it. Effect on the scripted controllers, which command a rate every step, at `8ae5ffb`
+   with and without the change (dt 1, `HARDEST` starts, σ 0, integrated thrust):
+   - **Mission, seed 0, dt 0.1–2:** still 2 burns in orbit, ra/rp 75.01–75.06 / 74.94–75.00 km,
+     Δv within 0.8 m/s of before.
+   - **Evaluation seeds 424242–424249:** 8/8 on target, 73.8–448.3 m/s (was 73.3–449.3).
+   - **Seeds 1000–1063:** 64/64 on target, 31.2–538.6 m/s (was 31.2–538.4).
+   - **Per episode:** 68 of 72 change; 26 are cheaper and 42 dearer. All are within −9.6 to
+     +6.1 m/s, except seed 424244, which is 45.9 m/s cheaper (137.6 → 91.7) because its burns
+     fall at different times.
+
+   Training sees the change. A policy that holds an attitude now has to turn at the orbital
+   rate, and the observed pitch rate is inertial. So this is a physics change, and it belongs
+   before the freeze. (#8)
 
 **Lessons**
 - **L3.** Every controller fix was found by sweeping dt and the starting states, not by the

@@ -40,9 +40,17 @@ class Rocket(object):
 
         self._throttle = 0.0
         # --- attitude. The agent commands a PITCH RATE, exactly as it commands throttle
-        # rather than speed. `thrust_angle` is the resulting attitude, integrated over time.
-        self.thrust_angle = 0.0          # [rad] from local vertical; +pi/2 = prograde
-        self.pitch_rate_radps = 0.0      # current turn rate
+        # rather than speed. The attitude it integrates is INERTIAL (#8): `attitude_rad` is the
+        # thrust direction's angle in the planet-centred frame, the same frame as position and
+        # velocity. With no turn rate the vehicle keeps that direction while it moves round the
+        # planet, so its angle from local vertical drifts at the orbital rate (v_t / r, about
+        # 0.19 deg/s at 75 km). Until #8, the integrated angle was measured from local
+        # vertical, and a vehicle commanding zero rate turned with the local vertical for free.
+        # `thrust_angle` (from local vertical, +pi/2 = prograde) is derived from it below.
+        self._planet = planet
+        self.attitude_rad = 0.0
+        self.thrust_angle = 0.0          # [rad] from local vertical; sets `attitude_rad`
+        self.pitch_rate_radps = 0.0      # current turn rate, inertial
         self.max_pitch_rate_radps = math.radians(max_pitch_rate_dps)
         # Angular authority is NOT a constant: it comes from the engine gimbal and the
         # reaction wheels, divided by a moment of inertia that falls as tanks empty and
@@ -292,14 +300,31 @@ class Rocket(object):
         demand = float(np.clip(rate_demand, -1.0, 1.0)) * self.max_pitch_rate_radps
         max_delta = self.max_pitch_accel_radps2 * dt
         self.pitch_rate_radps += float(np.clip(demand - self.pitch_rate_radps, -max_delta, max_delta))
-        self.thrust_angle = wrap_pi(self.thrust_angle + self.pitch_rate_radps * dt)
+        self.attitude_rad = wrap_pi(self.attitude_rad + self.pitch_rate_radps * dt)
+
+    @property
+    def up_angle_rad(self) -> float:
+        """Inertial angle of the local vertical (radially out from the planet)."""
+        r = self.position_m - self._planet.position_m
+        return math.atan2(float(r[1]), float(r[0]))
+
+    @property
+    def thrust_angle(self) -> float:
+        """Thrust direction measured from local vertical, rotating towards prograde: 0 = up,
+        +pi/2 = prograde (for an orbit that runs anticlockwise), -pi/2 = retrograde. Derived
+        from the inertial `attitude_rad` and the current position, so it drifts at the orbital
+        rate when the vehicle does not turn (#8)."""
+        return wrap_pi(self.attitude_rad - self.up_angle_rad)
+
+    @thrust_angle.setter
+    def thrust_angle(self, angle_rad: float):
+        """Point the vehicle at `angle_rad` from local vertical, here and now."""
+        self.attitude_rad = wrap_pi(self.up_angle_rad + float(angle_rad))
 
     def thrust_versor(self, planet: Planet) -> np.ndarray:
-        """Unit thrust direction. `thrust_angle` is measured from local vertical (radially out),
-        rotating towards prograde: 0 = up, +pi/2 = prograde, -pi/2 = retrograde."""
-        up = normalize(self.position_m - planet.position_m)
-        c, s = math.cos(self.thrust_angle), math.sin(self.thrust_angle)
-        return np.array([c * up[0] - s * up[1], s * up[0] + c * up[1]])
+        """Unit thrust direction, from the inertial attitude: it does not turn with the local
+        vertical during a step (#8). `planet` is kept for the call signature."""
+        return np.array([math.cos(self.attitude_rad), math.sin(self.attitude_rad)])
 
     def calculate_total_acceleration_mps2(self, planet: Planet, dt: float = 0.0):
         up = normalize(self.position_m - planet.position_m)

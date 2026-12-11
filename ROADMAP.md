@@ -215,6 +215,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-11: the attitude is inertial (#8). The scripted bars still hold: 8/8 and 64/64 on
+  target, with Δv within a few m/s per episode. Details in FINDINGS C2, link 8.
 - 2026-12-11: the vehicle wears its three nose cones, 0.2 t each, mass only (#44, part 2): pad
   408.1 t, one-stack Δv 5100 m/s. Gate 0a's scripted bar keeps 8/8 and 64/64 and its ranges.
 - 2026-12-11: Δv left uses standard gravity, not Kerbin's: 0.0375 % lower, 5120 m/s at full
