@@ -18,6 +18,7 @@ def collect(
     gae_lambda: float = 0.95,
     base_seed: int = 0,
     sigma: float = None,
+    sigma_lo: float = 0.03,
     verbose: bool = False,
 ):
     """Run `n_episodes`, return `(batch, stats)`.
@@ -42,6 +43,7 @@ def collect(
             max_steps=max_steps,
             progress_signal=progress_signal,
             sigma=sigma,
+            sigma_lo=sigma_lo,
             seed=base_seed + 1000 * epoch + episode,
             epoch=epoch,
             episode=episode,

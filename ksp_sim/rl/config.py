@@ -41,6 +41,8 @@ class TrainConfig:
 
     # --- curriculum ---
     curriculum_ema: float = 0.3    # smoothing of the per-step reward that drives the curriculum
+    sigma_lo: float = 0.03         # exploration noise once the curriculum is complete; it falls
+                                   # from 0.12 to here with curriculum progress (FINDINGS C1 link 5)
 
     # --- bookkeeping ---
     save_every: int = 20

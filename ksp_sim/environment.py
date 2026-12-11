@@ -74,6 +74,7 @@ class Environment(object):
         reinforcement_learning: bool = True,
         progress_signal=None,
         sigma: float = None,
+        sigma_lo: float = 0.03,
         seed: int = None,
         record_table: bool = False,
         max_pitch_rate_dps: float = 5.0,
@@ -95,7 +96,10 @@ class Environment(object):
         self.checkpoint_folder = checkpoint_folder
         self.record_table = record_table
         self.progress_signal = progress_signal
-        self.sigma = exploration_sigma(progress_signal) if sigma is None else float(sigma)
+        # sigma_lo is the noise once the curriculum is complete (TrainConfig.sigma_lo); an
+        # explicit sigma (evaluation: 0) overrides the schedule.
+        self.sigma = (exploration_sigma(progress_signal, sigma_lo=sigma_lo) if sigma is None
+                      else float(sigma))
 
         self.planet = Planets.Kerbin.value
         self.target_alt_m = target_alt_m

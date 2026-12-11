@@ -37,5 +37,39 @@ class TestEpisodeEnd(unittest.TestCase):
         self.assertGreater(float(batch["value_targets"][-1]), 0.9 * FullThrottleUp.V)
 
 
+class TestSigmaFloor(unittest.TestCase):
+    """`sigma_lo` sets the exploration noise once the curriculum is complete (FINDINGS C1 link
+    5: at 0.03 the throttle dead-zones leave no gradient). Its default keeps the schedule as it
+    was, so a run that does not set it trains exactly as before."""
+
+    def test_default_schedule_is_unchanged(self):
+        _, stats = collect(FullThrottleUp(), n_episodes=1, max_steps=5, dt=1.0, epoch=0,
+                           progress_signal=1.0e6, base_seed=5)
+        self.assertAlmostEqual(stats["sigma"], 0.03)
+        _, stats = collect(FullThrottleUp(), n_episodes=1, max_steps=5, dt=1.0, epoch=0,
+                           progress_signal=0.0, base_seed=5)
+        self.assertAlmostEqual(stats["sigma"], 0.12)
+
+    def test_floor_is_where_the_noise_ends(self):
+        _, stats = collect(FullThrottleUp(), n_episodes=1, max_steps=5, dt=1.0, epoch=0,
+                           progress_signal=1.0e6, base_seed=5, sigma_lo=0.06)
+        self.assertAlmostEqual(stats["sigma"], 0.06)
+        _, stats = collect(FullThrottleUp(), n_episodes=1, max_steps=5, dt=1.0, epoch=0,
+                           progress_signal=0.0, base_seed=5, sigma_lo=0.06)
+        self.assertAlmostEqual(stats["sigma"], 0.12, msg="the start of the schedule stays")
+
+    def test_explicit_sigma_still_overrides(self):
+        """Evaluation passes sigma = 0; the floor must not reach it."""
+        env = Environment(model=FullThrottleUp(), max_steps=5, dt=1.0, seed=5, sigma=0.0, sigma_lo=0.06)
+        self.assertEqual(env.sigma, 0.0)
+
+    def test_config_carries_it(self):
+        from ksp_sim.rl.config import TrainConfig
+
+        self.assertEqual(TrainConfig().sigma_lo, 0.03)
+        self.assertEqual(TrainConfig.load("configs/circularise.toml").sigma_lo, 0.03)
+        self.assertEqual(TrainConfig.load("configs/circularise.toml", sigma_lo=0.06).sigma_lo, 0.06)
+
+
 if __name__ == "__main__":
     unittest.main()

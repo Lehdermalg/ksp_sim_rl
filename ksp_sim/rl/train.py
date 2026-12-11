@@ -161,7 +161,8 @@ def train(config: TrainConfig, run_dir: str, resume: bool = False, log=_log) -> 
         batch, stats = collect(
             model, n_episodes=config.episodes_per_epoch, max_steps=config.max_steps, dt=config.dt,
             epoch=epoch, progress_signal=progress_signal, discount_factor=config.discount_factor,
-            gae_lambda=config.gae_lambda, base_seed=config.env_seed, verbose=verbose,
+            gae_lambda=config.gae_lambda, base_seed=config.env_seed, sigma_lo=config.sigma_lo,
+            verbose=verbose,
         )
 
         obs = tf.constant(batch["obs"])
@@ -243,6 +244,8 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int)
     p.add_argument("--env-seed", type=int)
     p.add_argument("--learning-rate", type=float)
+    p.add_argument("--sigma-lo", type=float,
+                   help="exploration noise once the curriculum is complete (default 0.03)")
     args = p.parse_args(argv)
 
     if args.resume:
@@ -251,7 +254,7 @@ def main(argv=None) -> int:
         config = TrainConfig.load(
             args.config, epochs=args.epochs, episodes_per_epoch=args.episodes_per_epoch,
             max_steps=args.max_steps, seed=args.seed, env_seed=args.env_seed,
-            learning_rate=args.learning_rate,
+            learning_rate=args.learning_rate, sigma_lo=args.sigma_lo,
         )
     train(config, args.run_dir, resume=args.resume)
     return 0
