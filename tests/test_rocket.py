@@ -396,6 +396,71 @@ class TestStaging(unittest.TestCase):
         )
 
 
+class TestDeltaVSpent(unittest.TestCase):
+    """`dv_spent_mps` is the thrust acceleration the integrator applied, summed over both
+    half-kicks of every step (#42). It is checked here against the rocket equation, computed from
+    the masses alone, with the exhaust velocity taken from the engine's vacuum thrust over its
+    mass flow. The burns are at 300 km, out of the air, so the engines run at vacuum thrust."""
+
+    @staticmethod
+    def _exhaust_velocity():
+        from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu
+        flow_kgps = (engine_boar.lf_consumption_ups * liquid_fuel_density_kgpu
+                     + engine_boar.ox_consumption_ups * oxidizer_density_kgpu)
+        return engine_boar.thrust_vac_n / flow_kgps
+
+    @staticmethod
+    def _burn(ship, seconds, dt=1.0):
+        ship.throttle = 100.0
+        ship.thrust_angle = math.pi / 2  # prograde
+        masses = []
+        for _ in range(int(round(seconds / dt))):
+            ship.make_force_iteration(dt=dt, planet=KERBIN)
+            masses.append((ship.total_mass_kg, ship.staged_mass_kg))
+        return masses
+
+    def test_matches_the_rocket_equation_without_staging(self):
+        ship = make_ship(alt_m=300.0e3)
+        m0, dv_left0 = ship.total_mass_kg, ship.dv_remaining_mps(KERBIN)
+        self._burn(ship, 60.0)
+        expected = self._exhaust_velocity() * math.log(m0 / ship.total_mass_kg)
+        self.assertAlmostEqual(ship.dv_spent_mps / expected, 1.0, delta=1e-4)
+        # with nothing dropped, the difference of dV left agrees too (#42)
+        self.assertAlmostEqual(ship.dv_spent_mps / (dv_left0 - ship.dv_remaining_mps(KERBIN)), 1.0, delta=1e-4)
+
+    def test_dv_left_is_the_rocket_equation(self):
+        """REGRESSION (#48): `dv_remaining_mps` took Isp times the planet's surface gravity
+        (Kerbin's 9.8103 m/s^2), but Isp is defined with standard gravity, 9.80665 m/s^2. The
+        engine's own thrust over mass flow implies 9.8065. So dV left read 0.0375 % high: 1.9 m/s
+        on the full 5122, 0.6 m/s on the mission's 1622 left."""
+        ship = make_ship(alt_m=300.0e3)
+        expected = self._exhaust_velocity() * math.log(ship.total_mass_kg / ship.total_dry_mass_kg)
+        self.assertAlmostEqual(ship.dv_remaining_mps(KERBIN) / expected, 1.0, delta=1e-4)
+
+    def test_counts_what_a_dropped_stage_burned(self):
+        """REGRESSION (#42): `initial dV - dv_remaining_mps` loses the propellant a dropped stage
+        burned, because dropping its tanks lowers the dry mass and raises `dv_remaining_mps`.
+        On the scripted controller it read 252.9 m/s where 461.2 m/s were spent."""
+        ship = make_ship(alt_m=300.0e3)
+        for p in ship.part_list:
+            if p.name == ft_x200_32.name:
+                p.stage, p.jettison_when_empty = 2, True
+            elif p.name == ft_Jumbo_64.name:
+                p.stage, p.jettison_when_empty = 1, False
+            else:
+                p.stage = 0
+        m0, dv_left0 = ship.total_mass_kg, ship.dv_remaining_mps(KERBIN)
+        masses = self._burn(ship, 60.0)
+        k = next(i for i, (_, staged) in enumerate(masses) if staged > 0.0)
+        dropped = masses[k][1]
+        m_before_drop = masses[k][0] + dropped
+        expected = self._exhaust_velocity() * (math.log(m0 / m_before_drop)
+                                               + math.log(masses[k][0] / ship.total_mass_kg))
+        self.assertAlmostEqual(ship.dv_spent_mps / expected, 1.0, delta=1e-3)
+        undercount = 1.0 - (dv_left0 - ship.dv_remaining_mps(KERBIN)) / ship.dv_spent_mps
+        self.assertGreater(undercount, 0.10)
+
+
 class TestLaunchPad(unittest.TestCase):
     def test_pad_holds_the_vehicle_with_engines_off(self):
         """Without a launch clamp a surface start 'crashes' on step 1 whenever thrust < weight."""

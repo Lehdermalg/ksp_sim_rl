@@ -28,7 +28,7 @@ backend, like `flightplot.draw_flight`.
 import math
 from copy import deepcopy
 
-from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu
+from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu, standard_gravity_mps2
 from ksp_sim.parts import FuelTank, RocketMotor, engine_boar, ft_Jumbo_64, ft_x200_32
 
 # The payload is a 10 t ship that flies on from low orbit; the craft then returns and makes an
@@ -55,7 +55,7 @@ def build_stack():
       stage 0  Twin Boar integrated propellant, drained last
     With nothing dropped the order changes no mass. The v20 notebook, which `ksp_sim` was
     ported from, also dropped the Jumbo-64s and X200-32s once empty; that gave the vehicle
-    about 1080 m/s it does not have (6200 against 5122 m/s). v18 drew from every tank in
+    about 1080 m/s it does not have (6198 against 5120 m/s). v18 drew from every tank in
     proportion. The order of the tanks in a tower is assumed.
     """
     engines = [deepcopy(engine_boar) for _ in range(3)]
@@ -230,12 +230,12 @@ def main(argv=None) -> int:
 
     env = Environment(model=None, reinforcement_learning=False, going_to_orbit=True, max_steps=1, seed=0)
     ship = env.ship
-    print(describe(env.towers, ship.mass_kg, ship.vehicle_length_m, env.planet.g))
+    print(describe(env.towers, ship.mass_kg, ship.vehicle_length_m, standard_gravity_mps2))
     if args.out:
         from matplotlib.figure import Figure
 
         fig = Figure(figsize=(9, 8))
-        draw_vehicle(fig, env.towers, ship.mass_kg, ship.vehicle_length_m, env.planet.g)
+        draw_vehicle(fig, env.towers, ship.mass_kg, ship.vehicle_length_m, standard_gravity_mps2)
         fig.savefig(args.out, dpi=120, bbox_inches="tight")
         print(f"drawing: {args.out}")
     return 0

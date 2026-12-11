@@ -154,6 +154,13 @@ class TestEntryPoints(unittest.TestCase):
                 evaluate_main([run_dir, "--episodes", "1", "--max-steps", "40", "--band-km", "7"])
             self.assertIn("on target (both apsides within 7 km of 75 km)", out.getvalue())
 
+            # dV spent (#42): per episode, and min/median/max in the summary and the printout
+            spent = [e["dv_spent_mps"] for e in written["per_episode"]]
+            self.assertTrue(all(v >= 0.0 for v in spent))
+            self.assertEqual(written["dv_spent_mps"],
+                             {"min": min(spent), "median": round(float(np.median(spent)), 1), "max": max(spent)})
+            self.assertIn("dV spent", out.getvalue())
+
             # --plot writes the figure: headless, plt.show() alone would show nothing
             try:
                 import matplotlib

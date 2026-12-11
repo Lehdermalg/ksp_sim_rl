@@ -22,7 +22,7 @@ the package, today:
 |---|---|
 | circularise from 0.8 × v_circ at 75 km | 676.3 / 673.7 km, e = 0.002, 4831 m/s dV left |
 | circularise from 1.2 × v_circ | 676.3 / 673.8 km, e = 0.002, 4802 m/s dV left |
-| launch from the pad | 675.1 / 674.9 km, e = 0.0001, one stack, nothing dropped (#44), 1625 m/s dV left |
+| launch from the pad | 675.1 / 674.9 km, e = 0.0001, one stack, nothing dropped (#44), 1624 m/s dV left |
 
 ## Colab
 
