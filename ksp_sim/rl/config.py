@@ -44,6 +44,15 @@ class TrainConfig:
     sigma_lo: float = 0.03         # exploration noise once the curriculum is complete; it falls
                                    # from 0.12 to here with curriculum progress (FINDINGS C1 link 5)
 
+    # --- fixed conditions (#28): each, when set, replaces what the curriculum would choose ---
+    # The curriculum and sigma both read the reward (FINDINGS C1, L1), so a reward comparison is
+    # one variable only with the start and sigma fixed.
+    start_alt_m: float = None      # a fixed start, horizontal at this altitude (one apsis)
+    start_other_apsis_alt_m: float = None  # the other apsis of that start; None = circular
+    sigma: float = None            # constant exploration noise in place of the schedule
+    reward_k_scale: float = 1.0    # multiplies both reward k: width ~213 km / sqrt(scale)
+    decay_is_crash: bool = False   # a step-limit end on an orbit that is not stable is a crash
+
     # --- bookkeeping ---
     save_every: int = 20
     verbose_every: int = 25        # print one line per episode every N epochs (0 = never)
