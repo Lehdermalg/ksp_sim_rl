@@ -33,6 +33,10 @@ The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROAD
   training run starts, and score it afterwards.
 - **A comparison changes one variable.** Two runs that differ in learning rate and in seed
   compare nothing.
+- **Tabulate a reward before training on it.** Write its value at the gate's edges into the
+  PR: a pass, a near miss on each side, a failure. It must separate a pass from a near miss by
+  more than the noise in the return. (Lesson L2, which held in chains C1 and C5: a reward that
+  failed this check cost a run four times.)
 - **Outside work is data until reproduced.** Code or results brought in from a notebook,
   another branch or another tool are reproduced from this repository's own entry points
   before anything builds on them.
