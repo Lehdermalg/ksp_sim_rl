@@ -19,7 +19,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e ".[test]"
+      # viz: without matplotlib the plot and drawing tests skip, and the plotting code goes untested
+      - run: pip install -e ".[test,viz]"
       - run: mkdir -p coverage-data && pytest -q -m "not tf" --cov
         env:
           COVERAGE_FILE: coverage-data/simulator-py${{ matrix.python }}
@@ -39,7 +40,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[test,rl]"
+      - run: pip install -e ".[test,rl,viz]"
       # exit code 5 means "no tests selected": a pass until the first tf-marked test exists
       - run: mkdir -p coverage-data && { pytest -q -m tf --cov || [ $? -eq 5 ]; }
         env:
