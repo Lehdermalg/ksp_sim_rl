@@ -25,11 +25,13 @@ file records where we are going and what we would need to see before taking the 
 ## Layers the end state needs
 The stages build these layers in order of dependence.
 
-| Layer | Decides | Rate | Built from |
-|---|---|---|---|
-| Mission | what to do: abort or continue, staging, which transfer | seconds to minutes | an agent or a voting panel with kRPC as its tool |
-| Guidance | the trajectory to fly | about 1 Hz | trajectory optimisation, with learned parts where they help |
-| Control | attitude and throttle now | physics rate, ~50 Hz in KSP | feedback control, possibly learned |
+| Layer | Decides | Rate | Built from | In #59's terms |
+|---|---|---|---|---|
+| Mission | what to do: abort or continue, staging, which transfer | seconds to minutes | an agent or a voting panel with kRPC as its tool | the captain, across a mission |
+| Guidance | the trajectory to fly | about 1 Hz | trajectory optimisation, with learned parts where they help | the captain, per manoeuvre: target orbit and Δv budget; then the helmsman: the burns |
+| Control | attitude and throttle now | physics rate, ~50 Hz in KSP | feedback control, possibly learned | the pilot |
+
+Both sets of names stay (the owner, 2026-12-12). FINDINGS chain C5 follows the layered agent.
 
 **A panel belongs in the mission layer.** Independent judges with a vote, or a rule that they
 must agree, make slow, discrete decisions robust. Their disagreement is an uncertainty signal
@@ -54,6 +56,9 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     (Chains C1 and C2)
 - **Gate 0a, circularisation:** a learned policy flies stable orbits with both apsides within
   ±5 km of 75 km, from the hardest starts.
+  - **A layered system counts** (the owner, 2026-12-12; #59): for example a learned helmsman
+    over a scripted or exact executor. The result states which layers were learned and what
+    executed the burns.
   - **The bar:** ≥ 6/8 evaluation episodes on **each of 3 seeds named before training**, all
     of them, so a best-of-many selection can't meet it. (#28, #31, #27, #16; chain C1)
   - **The evaluation is fixed too:** `evaluate`'s defaults, i.e. the hardest start
@@ -235,6 +240,9 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-12: Gate 0a counts a layered system (#59): a learned layer over scripted or exact
+  ones, with the layers named in the result. The layer table maps #59's captain, helmsman and
+  pilot. Chain C5 follows it.
 - 2026-12-12: the physics freeze is declared at `05e1f1a`, the commit C1 link 9's control arm
   trained on. From there to `f2abb11` no physics file changed (`rocket.py`, `planet.py`,
   `physics.py`, `vehicle.py`, `parts.py`, `constants.py`). What changed are training and
