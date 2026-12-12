@@ -41,6 +41,7 @@ METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_d
 @dataclass
 class HelmsmanConfig:
     start: str = "hardest"         # "hardest" (Gate 0a's start distribution) | "grazing"
+    reward: str = "k10"            # "k10" (C5 link 2) | "dv": delta-v to target (#40)
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -70,10 +71,10 @@ def start_kwargs(start: str) -> dict:
     raise ValueError(f"start must be 'hardest' or 'grazing', not {start!r}")
 
 
-def new_episode(start: str, seed: int) -> HelmsmanEpisode:
+def new_episode(start: str, seed: int, reward: str = "k10") -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
-    return HelmsmanEpisode.from_environment(env)
+    return HelmsmanEpisode.from_environment(env, reward=reward)
 
 
 def policy_forward(model, obs):
@@ -85,7 +86,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes = [], [], [], []
     for k in range(config.episodes_per_epoch):
-        ep = new_episode(config.start, config.env_seed + 1000 * epoch + k)
+        ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -233,6 +234,7 @@ def main(argv=None) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run-dir", required=True)
     p.add_argument("--start", choices=("hardest", "grazing"))
+    p.add_argument("--reward", choices=("k10", "dv"), help="terminal reward: k10 (C5 link 2) or dv (#40)")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)

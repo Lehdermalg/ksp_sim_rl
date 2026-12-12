@@ -11,7 +11,7 @@ import pytest
 
 from ksp_sim.environment import Environment
 from ksp_sim.helmsman import (CRASH_REWARD, DECISIONS_MAX, DV_DEADZONE, DV_MAX_MPS, Burn, HelmsmanEpisode,
-                              decode, encode, fly, scripted_order, true_anomaly)
+                              decode, dv_to_target_mps, encode, fly, scripted_order, true_anomaly)
 from tests.helpers import TARGET_ALT
 
 HARDEST = 1.0e6
@@ -101,6 +101,81 @@ class TestReward(unittest.TestCase):
         a, b = episode(start_alt_m=TARGET_ALT), episode(start_alt_m=TARGET_ALT)
         b.ship.dv_spent_mps = 500.0
         self.assertAlmostEqual(a.reward() - b.reward(), 0.1, places=9)
+
+
+class TestDeltaVToTargetReward(unittest.TestCase):
+    """The "dv" reward (#40): the orbit is scored by the delta-v still needed to put it on target.
+    C5 link 2's learned helmsman stopped at 95/75 km, where k10 pays 0.94; finishing gained it
+    0.06. Here finishing must pay clearly more than the burn costs."""
+
+    @staticmethod
+    def _orbit(ra_km, rp_km, reward="dv"):
+        # the fixed start begins at `start_alt_m` with the other apsis at `start_other_apsis_alt_m`
+        ep = episode(start_alt_m=ra_km * 1e3, start_other_apsis_alt_m=rp_km * 1e3)
+        ep.reward_mode = reward
+        return ep
+
+    def test_on_target_needs_nothing(self):
+        ep = self._orbit(TARGET_ALT / 1e3, TARGET_ALT / 1e3)
+        self.assertLess(dv_to_target_mps(ep.ship, ep.planet, TARGET_ALT), 0.05)
+
+    def test_one_apsis_on_target_is_one_burn_at_it(self):
+        """95/75 km: lower the apoapsis by burning at the periapsis, by vis-viva by hand."""
+        ep = self._orbit(95.0, 75.0)
+        mu, r_p, r_a = ep.planet.gravitational_parameter, ep.ship.r_periapsis, ep.ship.r_apoapsis
+        by_hand = math.sqrt(mu * (2.0 / r_p - 2.0 / (r_p + r_a))) - math.sqrt(mu / r_p)
+        self.assertAlmostEqual(dv_to_target_mps(ep.ship, ep.planet, TARGET_ALT), by_hand, delta=0.01)
+        self.assertAlmostEqual(by_hand, 16.6, delta=0.1)
+
+    def test_scores_fall_with_the_miss(self):
+        rewards = [self._orbit(ra, rp).reward() for ra, rp in
+                   ((75.0, 75.0), (80.0, 75.0), (95.0, 75.0), (120.0, 75.0), (300.0, 75.0))]
+        self.assertEqual(rewards, sorted(rewards, reverse=True))
+        self.assertGreater(rewards[0] - rewards[2], 0.4)  # k10: 0.06
+
+    def test_finishing_pays_more_than_the_burn_costs(self):
+        """At 95/75 km, one more burn of ~16.6 m/s puts the orbit on target."""
+        for reward, least_gain in (("dv", 0.4), ("k10", 0.0)):
+            stop = self._orbit(95.0, 75.0, reward)
+            done = self._orbit(TARGET_ALT / 1e3, TARGET_ALT / 1e3, reward)
+            fix = dv_to_target_mps(stop.ship, stop.planet, TARGET_ALT)
+            stop.ship.dv_spent_mps, done.ship.dv_spent_mps = 150.0, 150.0 + fix
+            self.assertGreater(done.reward() - stop.reward(), least_gain, reward)
+
+    def test_a_periapsis_in_the_air_still_pays_half(self):
+        low, high = self._orbit(75.6, 69.2), self._orbit(77.7, 71.9)
+        for ep in (low, high):
+            ep.finish()
+        self.assertEqual((low.outcome, high.outcome), ("decaying", "on_target"))
+        self.assertLess(low.reward(), 0.55 * high.reward())
+
+    def test_not_bound_is_as_far_as_an_order_goes(self):
+        ep = self._orbit(TARGET_ALT / 1e3, TARGET_ALT / 1e3)
+        ep.ship.velocity_mps = ep.ship.velocity_mps * 1.5
+        ep.ship.calculate_properties(planet=ep.planet)
+        ep.ship.calculate_ra_rp(planet=ep.planet)
+        self.assertEqual(dv_to_target_mps(ep.ship, ep.planet, TARGET_ALT), DV_MAX_MPS)
+
+    def test_scripted_helmsman_scores_near_one(self):
+        """Gate 0a's evaluation starts, flown by the scripted helmsman, under the dv reward."""
+        for seed in range(424242, 424250):
+            ep = episode(seed=seed, progress_signal=HARDEST)
+            ep.reward_mode = "dv"
+            fly(ep, scripted_order)
+            self.assertEqual(ep.outcome, "on_target", f"seed {seed}")
+            self.assertGreater(ep.reward() + 0.2e-3 * ep.ship.dv_spent_mps, 0.7, f"seed {seed}")
+
+    def test_the_mode_is_checked_and_k10_stays_the_default(self):
+        self.assertEqual(episode().reward_mode, "k10")
+        env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=0,
+                          start_alt_m=TARGET_ALT, start_other_apsis_alt_m=0.0)
+        with self.assertRaises(ValueError):
+            HelmsmanEpisode.from_environment(env, reward="k100")
+
+    def test_trainer_passes_the_mode_on(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
+        self.assertEqual(HelmsmanConfig().reward, "k10")
+        self.assertEqual(new_episode("grazing", 0, reward="dv").reward_mode, "dv")
 
 
 class TestScriptedHelmsman(unittest.TestCase):
