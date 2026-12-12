@@ -45,10 +45,13 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   - **In it:** velocity Verlet (#17, #20); the vehicle as one stack (#46) with its three nose
     cones (#49); the inertial attitude (#8, #50). `dv_spent_mps` and g0 (#42, #48) are
     bookkeeping, and no training input reads them.
-  - **Still open:** parts beyond the spreadsheet's empty mass, such as a probe core or reaction
-    wheels (#44).
-  - **Declared by the owner,** as a line under *Changes* naming the commit. After it, a physics
-    change needs a new control arm and the scripted bar re-measured. (Chains C1 and C2)
+  - **Outside it:** parts beyond the spreadsheet's 71 500 kg empty mass, such as a probe core
+    or reaction wheels (#44). Only the craft file can settle them, and adding any later is a
+    physics change.
+  - **Declared at `05e1f1a`** (see *Changes*), where C1 link 9's control arm trained. The
+    physics files are identical on `f2abb11`, so runs there count as on the frozen physics.
+    After it, a physics change needs a new control arm and the scripted bar re-measured.
+    (Chains C1 and C2)
 - **Gate 0a, circularisation:** a learned policy flies stable orbits with both apsides within
   ±5 km of 75 km, from the hardest starts.
   - **The bar:** ≥ 6/8 evaluation episodes on **each of 3 seeds named before training**, all
@@ -232,6 +235,11 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-12: the physics freeze is declared at `05e1f1a`, the commit C1 link 9's control arm
+  trained on. From there to `f2abb11` no physics file changed (`rocket.py`, `planet.py`,
+  `physics.py`, `vehicle.py`, `parts.py`, `constants.py`). What changed are training and
+  reward options, all off by default and checked to train bit-identically to their parents
+  (#52, #54, #55, #56). Parts beyond the spreadsheet's empty mass (#44) are outside it.
 - 2026-12-11: the attitude is inertial (#8). The scripted bars still hold: 8/8 and 64/64 on
   target, 73.7–448.2 and 31.2–538.6 m/s. Per episode, Δv moves by −9.6 to +6.0 m/s, except one
   41 m/s cheaper. Stage 0 now names the physics freeze. Details in FINDINGS C2, link 8.

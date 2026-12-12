@@ -378,9 +378,9 @@ issues and PRs it links to.
   episode-end check did not reach a burn 1050 steps earlier (link 11).
 
 **Open:**
-- **the physics freeze** (ROADMAP, Stage 0) is for the owner to declare. Link 9's control arm
-  ran at `05e1f1a`, the commit it should name. Only parts beyond the spreadsheet's empty mass
-  (probe core, reaction wheels) are still unknown (#44);
+- **the physics freeze** (ROADMAP, Stage 0) is declared at `05e1f1a`, where link 9's control
+  arm ran. Parts beyond the spreadsheet's empty mass (probe core, reaction wheels) are outside
+  it (#44): adding any later is a physics change;
 - **next, for the owner to choose:** a per-step gate, where the orbital reward counts zero
   while the periapsis is below 70 km. It is against k10 from the grazing start, in place of
   the episode-end graded penalty that link 11's rule named (link 11, L11);
