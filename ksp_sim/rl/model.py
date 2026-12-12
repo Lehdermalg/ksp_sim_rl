@@ -6,8 +6,11 @@ import tensorflow as tf
 from ksp_sim.environment import Environment
 
 
-def build_model(obs_dim: int = Environment.OBS_DIM, hidden: int = 64, layers: int = 2) -> tf.keras.Model:
+def build_model(obs_dim: int = Environment.OBS_DIM, hidden: int = 64, layers: int = 2,
+                action_dim: int = 2) -> tf.keras.Model:
     """Shared trunk, two heads: the action mean in (0, 1) and a state-value estimate.
+
+    `action_dim` is 2 for the pilot (throttle, pitch rate) and 3 for the helmsman (#59).
 
     The critic is what makes per-step credit assignment possible. Without it the advantage is
     the whole-episode normalised return, so every action inside a good episode looks equally
@@ -19,7 +22,7 @@ def build_model(obs_dim: int = Environment.OBS_DIM, hidden: int = 64, layers: in
         x = tf.keras.layers.Dense(hidden, activation="tanh")(x)
     # small init on the head keeps the sigmoid near 0.5 at start, where the gradient lives
     mu = tf.keras.layers.Dense(
-        2, activation="sigmoid", kernel_initializer=tf.keras.initializers.RandomNormal(stddev=0.01), name="policy"
+        action_dim, activation="sigmoid", kernel_initializer=tf.keras.initializers.RandomNormal(stddev=0.01), name="policy"
     )(x)
     value = tf.keras.layers.Dense(1, name="value")(x)
     return tf.keras.Model(inputs=inputs, outputs=[mu, value])

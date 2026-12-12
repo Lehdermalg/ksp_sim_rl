@@ -1,0 +1,267 @@
+"""Train the helmsman (#59, FINDINGS C5): PPO over a few ordered burns per episode, executed
+exactly by `ksp_sim.helmsman`. At the end, evaluate it as Gate 0a is evaluated.
+
+    python -m ksp_sim.rl.train_helmsman --run-dir runs/helm-s1 --seed 1 --env-seed 100000
+
+The run directory holds config.json, meta.json, metrics.csv, latest.weights.h5, checkpoints/
+and, after training, eval-helmsman.json. No --resume: a run takes minutes.
+
+Scope of an episode: a start state (the hardest curriculum level, i.e. Gate 0a's start
+distribution, or the fixed grazing start), at most `DECISIONS_MAX` decisions, the orbit judged
+at 4000 s. Every episode ends in a terminal state, so nothing is bootstrapped.
+"""
+
+import argparse
+import csv
+import dataclasses
+import datetime as _dt
+import json
+import os
+import platform
+import sys
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from ksp_sim.controls import gaussian_log_prob_np, sample_action
+from ksp_sim.environment import Environment
+from ksp_sim.helmsman import ACTION_DIM, OBS_DIM, HelmsmanEpisode, decode
+from ksp_sim.rl.advantages import compute_gae
+from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
+
+HARDEST = 1.0e6  # a progress signal past the top of the curriculum, as `evaluate` uses
+GRAZING = {"start_alt_m": 75.0e3, "start_other_apsis_alt_m": 0.0}
+EVAL_SEED = 424242  # Gate 0a's evaluation seeds: 424242-424249
+
+METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_dv_mps", "outcomes",
+                 "policy_loss", "value_loss", "seconds"]
+
+
+@dataclass
+class HelmsmanConfig:
+    start: str = "hardest"         # "hardest" (Gate 0a's start distribution) | "grazing"
+    epochs: int = 300
+    episodes_per_epoch: int = 64
+    seed: int = 9171
+    env_seed: int = 0              # episode seeds are env_seed + 1000 * epoch + episode
+    sigma: float = 0.05            # constant exploration noise on each of the 3 actions
+    discount_factor: float = 0.99
+    gae_lambda: float = 0.95
+    ppo_clip: float = 0.2
+    ppo_passes: int = 6
+    minibatch: int = 64
+    value_coef: float = 0.5
+    learning_rate: float = 1.0e-3
+    clipnorm: float = 0.5
+    hidden: int = 64
+    layers: int = 2
+    save_every: int = 20
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
+
+def start_kwargs(start: str) -> dict:
+    if start == "hardest":
+        return {"progress_signal": HARDEST}
+    if start == "grazing":
+        return dict(GRAZING)
+    raise ValueError(f"start must be 'hardest' or 'grazing', not {start!r}")
+
+
+def new_episode(start: str, seed: int) -> HelmsmanEpisode:
+    env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
+                      **start_kwargs(start))
+    return HelmsmanEpisode.from_environment(env)
+
+
+def policy_forward(model, obs):
+    mu, value = model(obs[np.newaxis].astype("float32"), training=False)
+    return np.asarray(mu)[0].astype(float), float(np.asarray(value)[0, 0])
+
+
+def collect(model, config: HelmsmanConfig, epoch: int, rng):
+    obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
+    returns, decisions, dvs, outcomes = [], [], [], []
+    for k in range(config.episodes_per_epoch):
+        ep = new_episode(config.start, config.env_seed + 1000 * epoch + k)
+        obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
+        while not ep.done:
+            obs = ep.observe()
+            mu, value = policy_forward(model, obs)
+            action = sample_action(mu, config.sigma, rng)
+            obs_l.append(obs)
+            act_l.append(action)
+            logp_l.append(float(np.sum(gaussian_log_prob_np(mu, config.sigma, action))))
+            val_l.append(value)
+            rew_l.append(ep.step(action))
+        adv, vtar = compute_gae(rew_l, val_l, 0.0, config.discount_factor, config.gae_lambda)
+        obs_b.append(np.asarray(obs_l, dtype=np.float32))
+        act_b.append(np.asarray(act_l, dtype=np.float32))
+        logp_b.append(np.asarray(logp_l, dtype=np.float32))
+        adv_b.append(adv.astype(np.float32))
+        ret_b.append(vtar.astype(np.float32))
+        returns.append(float(sum(rew_l)))
+        decisions.append(ep.decisions)
+        dvs.append(float(ep.ship.dv_spent_mps))
+        outcomes.append(ep.outcome)
+
+    advantages = np.concatenate(adv_b)
+    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    batch = {
+        "obs": np.concatenate(obs_b), "actions": np.concatenate(act_b), "log_probs": np.concatenate(logp_b),
+        "advantages": advantages.astype(np.float32), "value_targets": np.concatenate(ret_b),
+    }
+    stats = {
+        "mean_return": float(np.mean(returns)), "max_return": float(np.max(returns)),
+        "mean_decisions": float(np.mean(decisions)), "mean_dv_mps": float(np.mean(dvs)),
+        "outcomes": {k: outcomes.count(k) for k in sorted(set(outcomes))},
+    }
+    return batch, stats
+
+
+def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
+    import tensorflow as tf
+
+    from ksp_sim.rl import model as rl_model
+
+    os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
+    metrics_path = os.path.join(run_dir, "metrics.csv")
+    if os.path.exists(metrics_path):
+        raise FileExistsError(f"{run_dir} already holds a run; pick a new --run-dir")
+    tf.keras.utils.set_random_seed(config.seed)
+    rng = np.random.default_rng(config.seed)
+    model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
+                                 action_dim=ACTION_DIM)
+    optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7,
+                                         clipnorm=config.clipnorm)
+    json.dump(config.to_dict(), open(os.path.join(run_dir, "config.json"), "w"), indent=2)
+    meta = {**_git_meta(), "started": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
+            "numpy": np.__version__}
+    json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
+    with open(metrics_path, "w", newline="") as f:
+        csv.writer(f).writerow(METRIC_FIELDS)
+
+    row = {}
+    for epoch in range(config.epochs):
+        t0 = time.time()
+        batch, stats = collect(model, config, epoch, rng)
+        obs, actions = tf.constant(batch["obs"]), tf.constant(batch["actions"])
+        old_logp, adv = tf.constant(batch["log_probs"]), tf.constant(batch["advantages"])
+        vtar = tf.constant(batch["value_targets"])
+        n = int(obs.shape[0])
+        p_losses, v_losses = [], []
+        for _ in range(config.ppo_passes):
+            order = rng.permutation(n)
+            for start in range(0, n, config.minibatch):
+                idx = order[start:start + config.minibatch]
+                with tf.GradientTape() as tape:
+                    p_loss, v_loss = rl_model.losses(
+                        model, tf.gather(obs, idx), tf.gather(actions, idx), tf.gather(old_logp, idx),
+                        tf.gather(adv, idx), tf.gather(vtar, idx), config.sigma, clip=config.ppo_clip)
+                    loss = p_loss + config.value_coef * v_loss
+                grads = tape.gradient(loss, model.trainable_variables)
+                optimizer.apply_gradients(zip(grads, model.trainable_variables))
+                p_losses.append(float(p_loss))
+                v_losses.append(float(v_loss))
+        row = {"epoch": epoch, **{k: stats[k] for k in ("mean_return", "max_return", "mean_decisions",
+                                                         "mean_dv_mps")},
+               "outcomes": json.dumps(stats["outcomes"]), "policy_loss": float(np.mean(p_losses)),
+               "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2)}
+        with open(metrics_path, "a", newline="") as f:
+            csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
+        _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
+        if epoch % config.save_every == 0 or epoch == config.epochs - 1:
+            _replace_weights(model, os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
+        log(f"epoch {epoch:4d} | return {row['mean_return']:+.3f} (max {row['max_return']:+.3f}) "
+            f"| decisions {row['mean_decisions']:.2f} | dv {row['mean_dv_mps']:6.1f} m/s "
+            f"| loss {row['policy_loss']:+.4f}/{row['value_loss']:.4f} | {stats['outcomes']} | {row['seconds']:.0f}s")
+    return row
+
+
+# ------------------------------------------------------------------ evaluation
+def fly_deterministic(model, ep: HelmsmanEpisode) -> HelmsmanEpisode:
+    while not ep.done:
+        mu, _ = policy_forward(model, ep.observe())
+        ep.step(np.clip(mu, 0.0, 1.0))
+    return ep
+
+
+def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
+    s, R = ep.ship, ep.planet.radius_m
+    fin = lambda x: round((float(x) - R) / 1e3, 2) if np.isfinite(x) else None
+    return {"start_vf": round(start_vf, 3), "outcome": ep.outcome, "on_target": ep.outcome == "on_target",
+            "stable_orbit": ep.outcome in ("on_target", "stable"), "apoapsis_km": fin(s.r_apoapsis),
+            "periapsis_km": fin(s.r_periapsis), "dv_spent_mps": round(float(s.dv_spent_mps), 1),
+            "decisions": ep.decisions,
+            "burns": [{"t_s": round(t, 1), "ordered_mps": round(float(o), 1), "delivered_mps": round(float(d), 1)}
+                      for t, o, d in ep.burns]}
+
+
+def evaluate(model, episodes: int = 8) -> dict:
+    """Fixed grazing start (1 episode: deterministic) and Gate 0a's evaluation: the hardest start
+    distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s."""
+    out = {}
+    for name, start, n in (("fixed_grazing", "grazing", 1), ("hardest", "hardest", episodes)):
+        eps = []
+        for k in range(n):
+            ep = new_episode(start, EVAL_SEED + k)
+            vf = ep.ship.norm_velocity_mps / ep.planet.orbital_velocity_mps(ep.ship.current_alt_m)
+            eps.append(episode_summary(fly_deterministic(model, ep), vf))
+        dv = [e["dv_spent_mps"] for e in eps]
+        out[name] = {"episodes": n, "stable_orbits": sum(e["stable_orbit"] for e in eps),
+                     "on_target_orbits": sum(e["on_target"] for e in eps),
+                     "dv_spent_mps": [min(dv), float(np.median(dv)), max(dv)], "per_episode": eps}
+    return out
+
+
+def print_evaluation(result: dict, log=_log) -> None:
+    for name, r in result.items():
+        lo, med, hi = r["dv_spent_mps"]
+        log(f"{name}: {r['stable_orbits']}/{r['episodes']} stable, {r['on_target_orbits']}/{r['episodes']} "
+            f"on target; dV spent {lo:.1f}/{med:.1f}/{hi:.1f} m/s (min/median/max)")
+        for e in r["per_episode"]:
+            orders = ", ".join(f"{b['delivered_mps']:.1f}@{b['t_s']:.0f}s" for b in e["burns"])
+            log(f"  start {e['start_vf']:.3f} v_circ | {e['outcome']:9s} | apo/peri {e['apoapsis_km']}/"
+                f"{e['periapsis_km']} km | dV {e['dv_spent_mps']:.1f} | {e['decisions']} decisions | burns {orders}")
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="python -m ksp_sim.rl.train_helmsman", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--start", choices=("hardest", "grazing"))
+    p.add_argument("--epochs", type=int)
+    p.add_argument("--episodes-per-epoch", type=int)
+    p.add_argument("--seed", type=int)
+    p.add_argument("--env-seed", type=int)
+    p.add_argument("--sigma", type=float)
+    p.add_argument("--evaluate-only", action="store_true", help="evaluate latest.weights.h5 in --run-dir")
+    args = p.parse_args(argv)
+
+    if args.evaluate_only:
+        from ksp_sim.rl import model as rl_model
+        config = HelmsmanConfig(**json.load(open(os.path.join(args.run_dir, "config.json"))))
+        model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
+                                     action_dim=ACTION_DIM)
+        model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
+    else:
+        overrides = {k: v for k, v in vars(args).items()
+                     if k in {f.name for f in dataclasses.fields(HelmsmanConfig)} and v is not None}
+        config = HelmsmanConfig(**overrides)
+        os.makedirs(args.run_dir, exist_ok=True)
+        train(config, args.run_dir)
+        from ksp_sim.rl import model as rl_model
+        model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
+                                     action_dim=ACTION_DIM)
+        model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
+    result = evaluate(model)
+    _replace_json(result, os.path.join(args.run_dir, "eval-helmsman.json"))
+    print_evaluation(result)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

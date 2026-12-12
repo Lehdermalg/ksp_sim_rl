@@ -572,3 +572,65 @@ issues and PRs it links to.
   normal backend. (#19 comment)
 - **L8.** Predictions get scored even when they fail. This happened twice so far: #17's burn
   count and #27's stable orbits.
+
+## C5. Can a layered agent fly the manoeuvre that one per-second policy did not? (#59)
+The layers (#59, the owner's design; ROADMAP *Layers the end state needs*):
+- the **captain** is Guidance at the manoeuvre level: which orbit to reach, with a Δv budget, in
+  a few decisions;
+- the **helmsman** is the Guidance → Control hand-over: which burns, where, how much, which
+  way, in about 10× the captain's decisions;
+- the **pilot** is Control: throttle and attitude each step, as C1's policy does.
+
+The approach is successive approximations. Each layer is first replaced by an exact or scripted
+stand-in, then learned on its own while the layers below it stay fixed.
+
+1. `observed`: **the exact executor and a scripted helmsman meet Gate 0a's scripted bar.**
+   - **The setup** (`8be9524`, `ksp_sim/helmsman.py`):
+     - There is no pilot yet. An ordered burn is flown exactly: the vehicle points at once
+       with no rotation, holds that inertial attitude, and burns at full throttle until the
+       ordered Δv is delivered.
+     - Coasts and burns use the simulator's integrator, drag included.
+     - An episode is at most 5 decisions, and the orbit is judged at 4000 s.
+   - **The scripted helmsman:** apsis to apsis by vis-viva. Each burn is along the velocity at
+     an apsis and puts the other apsis at 75 km. A finite burn misses by a few km (400 m/s
+     lasts ~26 s), so it takes 1–3 burns.
+     - Grazing start: on target, 1 burn, 68.3 m/s.
+     - Gate 0a's evaluation seeds 424242–424249: **8/8 on target**, 23.9–410.6 m/s, median
+       74.2, total 1296.
+     - Seeds 1000–1063: 64/64 on target, 5.7–464.4 m/s.
+   - **The scripted pilot's bar,** for comparison (C2 link 8): 8/8 at 73.7–448.2 m/s and 64/64
+     at 31.2–538.6 m/s.
+   - **The first version failed seed 424242.** It assumed the vehicle was still at an apsis
+     after a long burn and ordered tiny burns from the wrong point. Going apsis to apsis fixed
+     that. (#59)
+2. `predicted`: **a learned helmsman** over the exact executor, trained on Gate 0a's start
+   distribution from epoch 0 with no curriculum.
+   - **Setup:** PPO, 300 × 64 episodes, σ 0.05, seeds 1–3, `8be9524`, local `runs/helm-s1..3`.
+   - **Reward,** terminal only:
+     - −1 for a crash;
+     - otherwise the k10 orbital reward, halved unless the orbit is stable, minus 0.2 per
+       1000 m/s.
+   - **Predictions:**
+     - stable on ≥ 6/8 of the hardest set in every seed;
+     - Gate 0a not met by all three seeds;
+     - grazing start stable in 3/3 and on target in ≥ 2/3;
+     - median Δv ≤ 111 m/s;
+     - 2–4 decisions on average;
+     - training return above +0.5 before epoch 100.
+   - **Rule:**
+     - met: the owner decides on the tag, and the next approximation is a pilot that turns;
+     - stable but not on target: σ annealed from 0.05 to 0.01;
+     - not stable: read the episodes first.
+
+   (#59 comment 2026-12-12)
+
+**Open:**
+- link 2's runs;
+- the captain: scripted first (the order is fixed at 75/75 km today), then learned where the
+  answer is not analytic;
+- a pilot that turns, executing the same orders, scripted first;
+- where the pilot's gate goes: before Gate 0b, or as part of it (the owner's call). Gate 0a
+  needs only the helmsman over the exact executor (the owner, 2026-12-12);
+- the helmsman's next approximation (the owner, 2026-12-12):
+  - rotations become decisions, executed at a finite turn rate;
+  - the throttle is a choice, not full or nothing.
