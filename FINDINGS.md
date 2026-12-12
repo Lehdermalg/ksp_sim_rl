@@ -48,18 +48,20 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 - the scripted pilot, 8/8 on target (C2 link 8);
 - the scripted helmsman over the exact executor, 8/8 (C5 link 1).
 
-| scored | arm | chain · link | seeds | stable | on target | predictions held |
-|---|---|---|---|---|---|---|
-| 2026-12-10 | flat PPO, Euler and Verlet (#20) | [C1 · 1](findings/C1.md#c1-1) | 3 × 2 integrators | 2/48 | not measured | – |
-| 2026-12-10 | + #27's atmosphere taper | [C1 · 3](findings/C1.md#c1-3) | 3 | 8/24 | 0/24 (at 119–200 km) | refuted |
-| 2026-12-11 | + #37, escape terminal | [C1 · 8](findings/C1.md#c1-8) | 3 | 4/24 | 0/24 | not refuted |
-| 2026-12-12 | **control on the frozen physics** | [C1 · 9](findings/C1.md#c1-9) | 3 | 0/24 | 0/24 | 7/9, both arms |
-| 2026-12-12 | σ floor 0.06 | [C1 · 9](findings/C1.md#c1-9) | 3 | 1/24 | 0/24 | (above) |
-| 2026-12-12 | reward width k1 / k10 / k100, trained from the grazing start | [C1 · 10](findings/C1.md#c1-10) | 3 each | 1 / 3 / 5 of 24 | 0 / 2 / 0 of 24 | 3/6 |
-| 2026-12-12 | k10 + crash check at the episode's end | [C1 · 11](findings/C1.md#c1-11) | 3 | 2/24 | 0/24 | 0/5 |
-| 2026-12-12 | k10 + gate / taper | [C1 · 12](findings/C1.md#c1-12) | 3 each | 4 / 1 of 24 | 0 / 0 of 24 | 4/5 |
-| 2026-12-12 | **learned helmsman**, exact executor, k10 | [C5 · 2](findings/C5.md#c5-2) | 3 | **17/24** | 1/24 | 2/6 |
-| next | learned helmsman, Δv-to-target reward | C5 · 3 (#66) | 5 | | | predictions in #66 |
+| scored | arm | chain · link | commit | seeds | stable | on target | predictions held |
+|---|---|---|---|---|---|---|---|
+| 2026-12-10 | flat PPO, Euler and Verlet (#20) | [C1 · 1](findings/C1.md#c1-1) | `18ffacc`, `9fafcdd` | 3 × 2 integrators | 2/48 | not measured | – |
+| 2026-12-10 | + #27's atmosphere taper | [C1 · 3](findings/C1.md#c1-3) | `eee52c7` | 3 | 8/24 | 0/24 (at 119–200 km) | refuted |
+| 2026-12-11 | + #37, escape terminal | [C1 · 8](findings/C1.md#c1-8) | `5b9f7c7` | 3 | 4/24 | 0/24 | not refuted |
+| 2026-12-12 | **control on the frozen physics** | [C1 · 9](findings/C1.md#c1-9) | `05e1f1a` | 3 | 0/24 | 0/24 | 7/9, both arms |
+| 2026-12-12 | σ floor 0.06 | [C1 · 9](findings/C1.md#c1-9) | `70ba2ac` | 3 | 1/24 | 0/24 | (above) |
+| 2026-12-12 | reward width k1 / k10 / k100, trained from the grazing start | [C1 · 10](findings/C1.md#c1-10) | `4501a86` | 3 each | 1 / 3 / 5 of 24 | 0 / 2 / 0 of 24 | 3/6 |
+| 2026-12-12 | k10 + crash check at the episode's end | [C1 · 11](findings/C1.md#c1-11) | `c171224` | 3 | 2/24 | 0/24 | 0/5 |
+| 2026-12-12 | k10 + gate / taper | [C1 · 12](findings/C1.md#c1-12) | `269420a` | 3 each | 4 / 1 of 24 | 0 / 0 of 24 | 4/5 |
+| 2026-12-12 | **learned helmsman**, exact executor, k10 | [C5 · 2](findings/C5.md#c5-2) | `8be9524` | 3 | **17/24** | 1/24 | 2/6 |
+| next | learned helmsman, Δv-to-target reward | C5 · 3 (#66) | | 5 | | | predictions in #66 |
+
+The commit is the one the arm trained on, as its link states.
 
 The rows above C1 link 9 flew the vehicle before the physics freeze: it dropped its tanks, had
 no nose cones, and measured its attitude from local vertical. They are comparable with each

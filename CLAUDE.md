@@ -54,6 +54,11 @@ The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROAD
   - the progress table, if a Gate 0a evaluation was scored.
 
   Refuted links stay. Reviewers check the update.
+- **A one line keeps its link's qualifiers:** outside work, not reproduced, which vehicle or
+  physics, how many seeds, supported in how many runs. A line that drops one says more than
+  its link. `tests/test_findings.py` checks the structure: every link and lesson has exactly
+  one index line, every index link resolves, and no index line claims a result that its link
+  does not have yet.
 - A lesson that holds across two chains becomes a rule in this file.
 
 ## Verification
