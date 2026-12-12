@@ -276,10 +276,36 @@ issues and PRs it links to.
         link 9).
       - The hardest-set trend (1, 3, 5 of 24) rests on 3 seeds per arm and is not separated
         from seed spread.
+    - **Hypothesis** (owner, after the runs): a narrower reward makes the learned orbit more
+      precise.
+      - **Measure:** the apsides of the fixed-start episodes that end bound.
+      - **Supported for the apoapsis:** k1 misses it by 8.1 and 22.5 km. k10 and k100 miss by
+        0.6–3.3 km in all 5 of their runs that end bound without burning the tank dry.
+      - **Not shown for being on target:** 0, 1 and 0 of 3.
+      - **Hardest set:** stable 1, 3 and 5 of 24, which leans the same way but is within seed
+        spread.
+    - **Do the orbits inside the atmosphere crash?** Offline, each final orbit was flown again
+      and coasted with the engine off (dt 1) until a crash or 10⁶ s.
+      - **Every periapsis below 70 km crashes:** 38.0 km after 781 s, 47.3 and 46.4 km after
+        2.5 and 6.8 orbits, and 66.2, 68.2 and 69.2 km after 98, 135 and 160 orbits.
+      - **71.8 km (k10-s3) survives the full 10⁶ s.**
+      - Density is exactly 0 from 70 km up, so "stable" is the right line. But just inside it,
+        a crash comes days of simulated time later.
+      - **Consequence:** with γ 0.99, about 100 steps ahead, no episode length can show the
+        agent that crash; a check at the episode's end can.
     - **Decision** (agreed before the runs): no arm reaches the target in ≥ 2/3 seeds, so width
-      is not the bottleneck. Next, #40's offline check (a Δv-to-apsis reward with a narrow term
-      at Gate 0a's band and a term for the atmosphere), scored on these final orbits and link
-      9's. Then one run of it from this fixed start, at this σ and these seeds, against k10.
+      is not the bottleneck.
+      - **Owner, after the runs:**
+        - k scale 10 is the base: it learned in 3 of 3 seeds and has the only on-target run.
+          k100 never learned in one seed, needed 214 epochs in another, and all three of its
+          final orbits decay.
+        - The next variable is a check at the episode's end: a step-limit end on an orbit that
+          is not stable counts as a crash. This comes before #40's offline check.
+      - **The check's design:**
+        - A constant penalty (the existing crash penalty), not one graded by periapsis depth
+          and not a share of the reward so far; the reasons are in #55.
+        - Run from this fixed start against k10, with seeds 1–3 (#55, predictions in the #28
+          comment of 2026-12-12).
 
     (#28 comments 2026-12-11 and 2026-12-12)
 
@@ -296,9 +322,12 @@ issues and PRs it links to.
 - **the physics freeze** (ROADMAP, Stage 0) is for the owner to declare. Link 9's control arm
   ran at `05e1f1a`, the commit it should name. Only parts beyond the spreadsheet's empty mass
   (probe core, reaction wheels) are still unknown (#44);
-- **next, #40's offline check** (link 10's decision). Score a Δv-to-apsis reward with an
-  atmosphere term on link 9's and link 10's final orbits. Then one run from link 10's fixed start
-  against k10, with seeds 1–3 and predictions written before training;
+- **running: the check at the episode's end** (link 10's decision, #55). Against k10 from the
+  grazing start. If it fails, the penalty graded by periapsis depth comes next;
+- **then the wide-plus-narrow reward** from the same start (#28 point 4). After that, a σ scan
+  (0.03, 0.06, 0.12), then back to the full start distribution;
+- #40's offline check (a Δv-to-apsis reward), if the check and the wide-plus-narrow reward do
+  not reach the target;
 - a smaller throttle dead-zone, or none, against link 9's control (link 9's decision; the owner
   put link 10 first);
 - the curriculum capped at 0.9, link 5's other check, is untested;
