@@ -291,7 +291,7 @@ def dv_to_target_mps(ship, planet, target_alt_m: float) -> float:
     sees it as far away, which it is."""
     ra, rp = ship.r_apoapsis, ship.r_periapsis
     if not (np.isfinite(ra) and np.isfinite(rp) and np.isfinite(ship.eccentricity)
-            and ship.eccentricity < 1.0 and rp > 0.0):
+            and ship.eccentricity < 1.0):
         return DV_MAX_MPS
     r_t = planet.radius_m + target_alt_m
     cost = min(dv_two_burn_mps(planet.gravitational_parameter, rp, ra, r_t, at) for at in (rp, ra))

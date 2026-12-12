@@ -26,7 +26,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import ACTION_DIM, OBS_DIM, HelmsmanEpisode, decode
+from ksp_sim.helmsman import ACTION_DIM, OBS_DIM, REWARDS, HelmsmanEpisode, decode, dv_to_target_mps
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
 
@@ -196,6 +196,9 @@ def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
     return {"start_vf": round(start_vf, 3), "outcome": ep.outcome, "on_target": ep.outcome == "on_target",
             "stable_orbit": ep.outcome in ("on_target", "stable"), "apoapsis_km": fin(s.r_apoapsis),
             "periapsis_km": fin(s.r_periapsis), "dv_spent_mps": round(float(s.dv_spent_mps), 1),
+            # how far the final orbit is from the target, in delta-v (#40); recorded for every
+            # reward, so k10 and dv runs compare on one scale. Evaluation only.
+            "dv_to_target_mps": None if s.crashed else round(dv_to_target_mps(s, ep.planet, ep.target_alt_m), 2),
             "decisions": ep.decisions,
             "burns": [{"t_s": round(t, 1), "ordered_mps": round(float(o), 1), "delivered_mps": round(float(d), 1)}
                       for t, o, d in ep.burns]}
@@ -226,7 +229,8 @@ def print_evaluation(result: dict, log=_log) -> None:
         for e in r["per_episode"]:
             orders = ", ".join(f"{b['delivered_mps']:.1f}@{b['t_s']:.0f}s" for b in e["burns"])
             log(f"  start {e['start_vf']:.3f} v_circ | {e['outcome']:9s} | apo/peri {e['apoapsis_km']}/"
-                f"{e['periapsis_km']} km | dV {e['dv_spent_mps']:.1f} | {e['decisions']} decisions | burns {orders}")
+                f"{e['periapsis_km']} km | dV {e['dv_spent_mps']:.1f} | to target {e['dv_to_target_mps']} | "
+                f"{e['decisions']} decisions | burns {orders}")
 
 
 def main(argv=None) -> int:
@@ -234,7 +238,7 @@ def main(argv=None) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--run-dir", required=True)
     p.add_argument("--start", choices=("hardest", "grazing"))
-    p.add_argument("--reward", choices=("k10", "dv"), help="terminal reward: k10 (C5 link 2) or dv (#40)")
+    p.add_argument("--reward", choices=REWARDS, help="terminal reward: k10 (C5 link 2) or dv (#40)")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)

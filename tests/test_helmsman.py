@@ -172,6 +172,19 @@ class TestDeltaVToTargetReward(unittest.TestCase):
         with self.assertRaises(ValueError):
             HelmsmanEpisode.from_environment(env, reward="k100")
 
+    def test_evaluation_records_the_distance_in_delta_v(self):
+        """Recorded for every reward, so k10 and dv runs compare on one scale."""
+        from ksp_sim.rl.train_helmsman import episode_summary
+        on = episode_summary(fly(episode(), scripted_order), 1.0)
+        self.assertEqual(on["outcome"], "on_target")
+        self.assertLess(on["dv_to_target_mps"], 5.0)
+        high = episode(start_alt_m=95.0e3, start_other_apsis_alt_m=TARGET_ALT)
+        high.finish()
+        self.assertAlmostEqual(episode_summary(high, 1.0)["dv_to_target_mps"], 16.6, delta=0.1)
+        crashed = episode(start_alt_m=TARGET_ALT, start_other_apsis_alt_m=0.0)
+        crashed.ship.crashed = True
+        self.assertIsNone(episode_summary(crashed, 1.0)["dv_to_target_mps"])
+
     def test_trainer_passes_the_mode_on(self):
         from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
         self.assertEqual(HelmsmanConfig().reward, "k10")
