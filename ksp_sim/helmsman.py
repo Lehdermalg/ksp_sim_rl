@@ -54,6 +54,15 @@ REWARD_K_SCALE = 10.0
 CRASH_REWARD = -1.0
 DV_COST_PER_MPS = 0.2 / 1000.0
 
+# The "dv" reward (#40): the orbit is scored by the delta-v still needed to put it on target,
+# `dv_to_target_mps`, instead of by the k10 orbital reward. Everything else stays: the crash,
+# the half unless stable, the price of delta-v spent. A sum of a narrow and a wide term (L2):
+# the narrow one separates Gate 0a's band from a near miss (a 20 km apoapsis miss needs ~17 m/s),
+# the wide one still slopes from the far starts of the hardest set (100-500 m/s away).
+REWARDS = ("k10", "dv")
+DV_TO_TARGET_NARROW_MPS = 10.0
+DV_TO_TARGET_WIDE_MPS = 100.0
+
 
 @dataclass
 class Burn:
@@ -114,9 +123,12 @@ class HelmsmanEpisode:
     """One episode: a start state, up to `decisions_max` ordered burns, a judged final orbit."""
 
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
-                 episode_s: float = EPISODE_S):
+                 episode_s: float = EPISODE_S, reward: str = "k10"):
+        if reward not in REWARDS:
+            raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         self.ship, self.planet = ship, planet
         self.target_alt_m = target_alt_m
+        self.reward_mode = reward
         self.decisions_max = decisions_max
         self.episode_s = episode_s
         self.t = 0.0
@@ -258,10 +270,47 @@ class HelmsmanEpisode:
         ship = self.ship
         if ship.crashed:
             return CRASH_REWARD
-        orb = orbital_reward(ship.r_apoapsis, ship.r_periapsis, self.planet.radius_m, self.target_alt_m,
-                             k_scale=REWARD_K_SCALE)
+        if self.reward_mode == "dv":
+            orb = dv_to_target_score(dv_to_target_mps(ship, self.planet, self.target_alt_m))
+        else:
+            orb = orbital_reward(ship.r_apoapsis, ship.r_periapsis, self.planet.radius_m, self.target_alt_m,
+                                 k_scale=REWARD_K_SCALE)
         stable = is_stable_orbit(ship, self.planet)
         return orb * (0.5 + 0.5 * stable) - DV_COST_PER_MPS * ship.dv_spent_mps
+
+
+# ------------------------------------------------------------------ delta-v to target
+def dv_to_target_mps(ship, planet, target_alt_m: float) -> float:
+    """Delta-v still needed to put a bound orbit on a circular orbit at the target altitude, by
+    two impulsive burns along the velocity (vis-viva): at one apsis, move the other apsis to the
+    target radius; then, at the target radius, circularise. The cheaper of starting at the
+    periapsis or at the apoapsis. This is the scripted helmsman's own plan (`scripted_order`),
+    priced before it is flown; with one apsis on target it is one burn.
+
+    An orbit that is not bound returns `DV_MAX_MPS`, the largest single order: the reward then
+    sees it as far away, which it is."""
+    ra, rp = ship.r_apoapsis, ship.r_periapsis
+    if not (np.isfinite(ra) and np.isfinite(rp) and np.isfinite(ship.eccentricity)
+            and ship.eccentricity < 1.0 and rp > 0.0):
+        return DV_MAX_MPS
+    r_t = planet.radius_m + target_alt_m
+    cost = min(dv_two_burn_mps(planet.gravitational_parameter, rp, ra, r_t, at) for at in (rp, ra))
+    return float(min(cost, DV_MAX_MPS))
+
+
+def dv_two_burn_mps(mu: float, rp: float, ra: float, r_t: float, at: float) -> float:
+    """Apsis-to-apsis cost from the orbit (rp, ra) to the circle r_t, burning first at `at`."""
+    def speed(r, r1, r2):  # vis-viva on the orbit with apsides r1, r2
+        return math.sqrt(mu * (2.0 / r - 2.0 / (r1 + r2)))
+    first = abs(speed(at, at, r_t) - speed(at, rp, ra))
+    second = abs(math.sqrt(mu / r_t) - speed(r_t, at, r_t))
+    return first + second
+
+
+def dv_to_target_score(dv_mps: float) -> float:
+    """1 on target, falling with the delta-v still needed: half on a narrow scale, half on a wide
+    one (L2)."""
+    return 0.5 * math.exp(-dv_mps / DV_TO_TARGET_NARROW_MPS) + 0.5 * math.exp(-dv_mps / DV_TO_TARGET_WIDE_MPS)
 
 
 # ------------------------------------------------------------------ scripted helmsman
