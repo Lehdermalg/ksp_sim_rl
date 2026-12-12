@@ -23,6 +23,8 @@ jobs:
       - run: pip install -e ".[test,viz]"
       - run: mkdir -p coverage-data && pytest -q -m "not tf" --cov
         env:
+          # Keep these names without a leading dot. upload-artifact@v4 skips hidden files, so the
+          # default .coverage.* names would upload nothing and the combine job would merge nothing.
           COVERAGE_FILE: coverage-data/simulator-py${{ matrix.python }}
       - uses: actions/upload-artifact@v4
         with:
@@ -44,7 +46,7 @@ jobs:
       # exit code 5 means "no tests selected": a pass until the first tf-marked test exists
       - run: mkdir -p coverage-data && { pytest -q -m tf --cov || [ $? -eq 5 ]; }
         env:
-          COVERAGE_FILE: coverage-data/rl
+          COVERAGE_FILE: coverage-data/rl  # no leading dot: see the simulator job
       - uses: actions/upload-artifact@v4
         with:
           name: coverage-rl
