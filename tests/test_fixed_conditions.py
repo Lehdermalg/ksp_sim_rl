@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import pytest
 
 from ksp_sim.environment import Environment, fixed_start_state
 from ksp_sim.reward import orbital_reward
@@ -111,6 +112,7 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.sigma, 0.05)
         self.assertEqual(config.start_alt_m, 75000.0)
 
+    @pytest.mark.tf  # train() imports TensorFlow; CI runs this in the rl job
     def test_training_passes_the_fixed_conditions_to_collect(self):
         config = TrainConfig.load("configs/grazing.toml", reward_k_scale=10.0)
         captured = {}

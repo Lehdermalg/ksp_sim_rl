@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 import numpy as np
+import pytest
 
 from ksp_sim.environment import Environment
 from ksp_sim.rl import train as train_module
@@ -77,6 +78,7 @@ class TestConfig(unittest.TestCase):
                 train_module.main(["--config", "configs/grazing.toml", "--run-dir", "unused", *argv])
             self.assertIs(fake.call_args[0][0].decay_is_crash, expected)
 
+    @pytest.mark.tf  # train() imports TensorFlow; CI runs this in the rl job
     def test_training_passes_it_to_collect(self):
         config = TrainConfig.load("configs/grazing.toml", epochs=1, decay_is_crash=True)
         captured = {}
