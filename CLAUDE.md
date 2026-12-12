@@ -38,10 +38,22 @@ The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROAD
   before anything builds on them.
 
 ## Findings
-- `FINDINGS.md` condenses what issues, PRs and runs established, as chains from observation
-  to decision. Read it before starting an issue; pick open questions from it.
+- What issues, PRs and runs established is kept in layers, as chains from observation to
+  decision:
+  - `FINDINGS.md` is the index: the progress table, each chain's state, and one line per link
+    and per lesson;
+  - `findings/C1.md` … hold the full log of each chain.
+
+  Read the index before starting an issue. Open a link's full text only when its line is not
+  enough. Pick open questions from the chains' logs.
 - A PR that scores a prediction, checks a hypothesis or fixes an issue updates its chain, if
-  it has one, in the same PR. Refuted links stay. Reviewers check the update.
+  it has one, in the same PR:
+  - the link in full, in `findings/Cn.md`;
+  - its one line in the index;
+  - the chain's state, if it changed;
+  - the progress table, if a Gate 0a evaluation was scored.
+
+  Refuted links stay. Reviewers check the update.
 - A lesson that holds across two chains becomes a rule in this file.
 
 ## Verification
