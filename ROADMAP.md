@@ -93,8 +93,18 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   - **One learned layer:** the orders come from the scripted helmsman, so the pilot is the only
     learned layer.
   - **The bar:** ≥ 6/8 on target on each of 3 seeds named before training, with Δv no more
-    than X % above the exact executor's on the same orders. A scripted pilot flies it first
-    and sets X.
+    than X % above the exact executor's. A scripted pilot flies it first and sets X.
+  - **How Δv is compared:** total Δv per episode, from the same start states (Gate 0a's
+    evaluation seeds). On one side, scripted helmsman + pilot; on the other, scripted
+    helmsman + exact executor. The helmsman reacts to where each burn actually left the
+    vehicle, so after the first burn the two sides' orders differ, and "the same orders"
+    cannot be compared. The PR that sets X says whether X bounds the median or every
+    episode.
+  - **Decisions are reported too:** per episode, next to the exact executor's (1–3 on these
+    starts, C5 link 1). The helmsman can correct a sloppy pilot with extra burns, up to 5.
+    The on-target count would hide that; the extra Δv and the extra decisions show it.
+  - **Evaluated on the scripted helmsman's orders.** Training may also use orders from learned
+    helmsmen (below).
   - **Training set:** orders sampled from the scripted and learned helmsmen across start
     states, with perturbations, so the pilot learns "deliver this Δv in this direction" and
     not one task.
@@ -258,6 +268,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-12: Gate 0p compares total Δv per episode from the same starts, reports decisions,
+  and is evaluated on the scripted helmsman's orders (#63 review).
 - 2026-12-12: Gate 0p, the pilot, sits between Gate 0a and Gate 0b (#59): a pilot that turns
   flies Gate 0a's orders, scripted pilot first.
 - 2026-12-12: Gate 0a counts a layered system (#59): a learned helmsman over the exact executor
