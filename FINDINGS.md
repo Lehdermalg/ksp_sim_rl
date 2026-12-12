@@ -308,6 +308,62 @@ issues and PRs it links to.
           comment of 2026-12-12).
 
     (#28 comments 2026-12-11 and 2026-12-12)
+11. `predicted` → scored, **0 of 5 hold; a check at the episode's end does not reach the burn
+    it should shape.** Link 10's decision, run as one variable against k10.
+    - **Design:** `--decay-is-crash` at `c171224` (#55). A step-limit end on an orbit that is
+      not stable ends as `decaying`: the crash penalty (−5) and no bootstrap.
+      - With the flag off it trains bit-identically to `4501a86`, so link 10's k10 runs are
+        the control.
+      - `configs/grazing.toml --reward-k-scale 10`, seeds 1–3, 400 × 16 episodes, 1200 steps,
+        dt 1 s. Local `runs/graz-k10dc-s{1,2,3}`. Scored like link 10, with the check on in
+        evaluation.
+    - **Fixed start:** stable 0/3, on target 0/3; the control had 1/3 and 1/3.
+      - s1 crashes after 1517 m/s; s3 burns the tank dry and crashes.
+      - s2 ends at 82.4/64.8 km for 106 m/s, so it decays.
+    - **Hardest set:** stable 2/24, on target 0/24; the control had 3/24 and 2/24. s2's two
+      stable episodes are bound orbits with a ~2,600 km apoapsis that leave the domain.
+    - **Training, epochs 300–399:**
+      - `decaying` share: 0.42, 0.25 and 0.90.
+      - Reward per step: 0.82, 0.79 and 0.55; the control had 0.93, 0.92 and 0.84.
+      - Median value loss: 3.9, 0.23 and 8.4; the control had 0.04–0.06.
+      - Each seed swings for about a hundred epochs at a time between mostly stable endings and
+        nearly all `decaying`.
+    - **Refuted:**
+      - stable ≥ 2/3: 0/3;
+      - on target ≥ 2/3: 0/3;
+      - `decaying` share ≤ 0.2 in ≥ 2/3 seeds: 0.42, 0.25, 0.90;
+      - hardest set stable ≥ 3/24: 2/24.
+
+      "Stable runs spend 60–150 m/s" cannot be scored, because no run is stable.
+    - **What went wrong in the design:** the plan argued that with γ 0.99 the agent sees
+      about 100 steps ahead, so a crash days away is invisible. The episode's end is just as
+      far.
+      - **The burn comes early:** from this start the ship falls below 70 km 149 s in (Kepler,
+        engine off), so the burn that sets the periapsis comes within the first ~150 steps.
+      - **The check comes at step 1200.** Discounted over the ~1050 steps between, the −5
+        and the lost bootstrap (~100) are worth γ^1050 ≈ 2.6 × 10⁻⁵ of their size at the burn.
+      - **Only the last ~100 steps feel it,** and the observation has no time-to-go. The
+        critic cannot tell step 1150 from step 300 on the same orbit, which fits the value
+        loss.
+      - **The failed policies act late:** dc-s1 and dc-s3 keep the throttle open for 48 % and
+        96 % of the evaluation's second half; the control runs, 0 %. That fits, but it is an
+        interpretation.
+    - **Decision:**
+      - **The rule agreed before the runs** (stable ≤ 1/3) named a penalty graded by
+        periapsis depth next.
+      - **Not run as specified:** at the episode's end, a graded penalty has the same reach
+        problem.
+      - **Proposed instead:** the same idea on every step. The orbital reward counts zero
+        while the periapsis is below 70 km, a constant gate first, graded by depth if needed.
+        Same start, k10, seeds 1–3. At k10 a 69.2 km periapsis would then score 0 a step and
+        71.9 km 0.996, instead of 0.994 and 0.996.
+      - **The graded version exists:** #27's linear taper (link 3), from 1 at 70 km down to
+        0.5 at the surface. It was tested only on the full start distribution, where L1
+        confounds it. At 69.2 km it takes only 0.6 % off the reward, so the gate comes first.
+      - **The owner decides** which arm comes next. `decay_is_crash` stays off by default and
+        does not join the base.
+
+    (#28 comment 2026-12-12, scoring)
 
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
@@ -317,13 +373,17 @@ issues and PRs it links to.
   narrow one is not found. *Refined by link 10:* from a close one-burn start, a reward 10× narrower
   in k is found and gives the apoapsis within a few km. What no width separates is a periapsis just
   inside the atmosphere from one just above it.
+- **L11.** A reward or penalty reaches only the decisions within about 1/(1 − γ) steps of it
+  (~100 at γ 0.99). Put it where the decision is made, not where the consequence shows: an
+  episode-end check did not reach a burn 1050 steps earlier (link 11).
 
 **Open:**
 - **the physics freeze** (ROADMAP, Stage 0) is for the owner to declare. Link 9's control arm
   ran at `05e1f1a`, the commit it should name. Only parts beyond the spreadsheet's empty mass
   (probe core, reaction wheels) are still unknown (#44);
-- **running: the check at the episode's end** (link 10's decision, #55). Against k10 from the
-  grazing start. If it fails, the penalty graded by periapsis depth comes next;
+- **next, for the owner to choose:** a per-step gate, where the orbital reward counts zero
+  while the periapsis is below 70 km. It is against k10 from the grazing start, in place of
+  the episode-end graded penalty that link 11's rule named (link 11, L11);
 - **then the wide-plus-narrow reward** from the same start (#28 point 4). After that, a σ scan
   (0.03, 0.06, 0.12), then back to the full start distribution;
 - #40's offline check (a Δv-to-apsis reward), if the check and the wide-plus-narrow reward do
