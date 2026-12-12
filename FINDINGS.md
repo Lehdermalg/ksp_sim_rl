@@ -163,7 +163,8 @@ issues and PRs it links to.
    peaks at 0.82 and σ never falls below 0.046, yet the run fails at epoch 77. Before #37, 5a
    found all 7 failures came after saturation; this one does not. So saturation is not
    necessary for failure, and a σ floor raised to 0.06 alone (link 9) would not have covered
-   this run.
+   this run. **A second instance:** link 9's sig06-s2. Its curriculum peaks at 0.762, σ stays
+   ≥ 0.074, it fails from epoch ~59 and it never burns.
 9. `predicted` → scored, **7 of 9 hold; the σ floor is not adopted.** These are the new control
    arm on the frozen physics and link 5's check with a σ floor of 0.06.
    - **Runs:**
@@ -174,6 +175,13 @@ issues and PRs it links to.
      - **σ floor** at `70ba2ac` = `05e1f1a` + `sigma_lo` (#52), with `--sigma-lo 0.06`. Local
        `runs/sig06-s1..3`.
      - Predictions were written before the runs (#28 comment 2026-12-11).
+   - **Terms used here:**
+     - **decay:** `evaluate` has no such outcome. Here, as in link 8's seed 2, it means a
+       `timeout` with the periapsis below 70 km.
+     - **fail:** link 1's definition. A failure epoch is the **first** epoch of the first
+       10-epoch window whose mean falls below 0.5; counted by the window's last epoch, add 9.
+     - **hold:** #28 uses it for ≥ 4/8 stable orbits in evaluation, and by that measure none of
+       these six runs holds. A run that merely does not fail is called that.
    - **Evaluation** (8 episodes, hardest starts, 4000 steps, σ 0; periapses below are altitudes):
      - **Stable orbits:** control 0, 0, 0 of 8; σ floor 0, 0, 1 of 8. On target: 0 of 48.
      - **Seed 2, both arms:** never burns (Δv spent 0); 6 crash and 2 decay. Their
@@ -184,20 +192,28 @@ issues and PRs it links to.
        ≤ 0.01.
      - **sig06-s1:** 5 crash with throttle ≤ 19 % of the second half. 3 burn the whole second
        half and sit at periapsis 52–56 km.
-     - **ctrl-s1 and sig06-s3 circularise inside the atmosphere.**
-       - ctrl-s1: e ≤ 0.07, periapsis 19–65 km, 0 of 8 stable.
-       - sig06-s3: e ≤ 0.02, periapsis 51–69 km, and 1 of 8 stable (at 86.5/75.9 km).
+     - **ctrl-s1 ends on low, eccentric orbits; sig06-s3 circularises just under the
+       atmosphere.**
+       - ctrl-s1 (periapsis 19–65 km, e ≤ 0.074, 0 of 8 stable) splits three ways:
+         424242–424245 end at e 0.055–0.074, apoapsis 92–125 km and periapsis 19–26 km;
+         424246–424247 spend about 500 m/s, then sit engine-off on 49/27 km orbits;
+         424248–424249 spend nothing and are bit-identical to seed 2's episodes (their starts
+         are at 0.993 and 1.019 v_circ).
+       - sig06-s3: e ≤ 0.02, apoapsis 77–96 km, periapsis 51–69 km, and 1 of 8 stable (at
+         86.5/75.9 km).
        - They score 0.96 and 1.01 reward per step in evaluation.
-       - Both hold to the end in training; sig06-s3 is at 0.99.
+       - Neither fails (link 1) in training; sig06-s3 ends at 0.99.
    - **Training:**
      - The curriculum reaches 0.998 at epochs 50, 49 and 75 in the control, and 48, never
        (max 0.762) and 51 with the floor.
-     - By link 1's definition the control fails in seeds 2 and 3, and the floor in seed 2.
+     - By link 1's definition the control fails in seeds 2 and 3, from epochs ~167 and ~73,
+       and the floor in seed 2, from ~59. These are the first epochs of the window; by its last
+       epoch they are 176, 82 and 68.
    - **Refuted:**
      - "fewer runs end 'engine never lights' with the floor": 2 against 1;
      - "the floor saturates later in each seed": seeds 1 and 3 saturate earlier.
    - **The definition is too loose.** sig06-s3 counts as "engine never lights" because it
-     decays with the engine off, though it burned up to 568 m/s first. Counting only runs that
+     decays (as defined above) with the engine off, though it burned up to 568 m/s first. Counting only runs that
      never burn still gives 1 against 1. From now on, "engine never lights" also requires
      Δv spent < 50 m/s.
    - **What it means:**
@@ -205,9 +221,16 @@ issues and PRs it links to.
        the old vehicle and attitude. Three seeds cannot separate the two.
      - A σ floor does not move "engine never lights": seed 2 never burns in either arm. That
        agrees with 5a and 5c: saturation, and so σ, is neither necessary nor sufficient.
-     - In two of the three runs that hold, the policy circularises inside the atmosphere and
-       the reward pays it almost in full. That is link 2 and L2 again, now on the frozen
-       physics.
+     - Of the three runs that do not fail (link 1: ctrl-s1, sig06-s1, sig06-s3), sig06-s3
+       circularises just under the atmosphere and ctrl-s1 ends on low eccentric orbits, and the
+       reward pays both almost in full. That is link 2 and L2 again, now on the frozen physics.
+     - **Two of the eight evaluation starts pay most for doing nothing,** the sharpest form of
+       L2. From 424248 (0.993 v_circ, ra/rp 69.8/52.5 km) a policy that never burns earns
+       **1.0071** per step, more than sig06-s3's one stable orbit (1.0064). From 424249
+       (1.019 v_circ, 118.4/64.6 km) it earns 0.979. Both periapses are inside the atmosphere,
+       yet neither orbit comes down within 4000 steps: 424248's apoapsis sinks from 69.8 to
+       65.7 km, and 424249's barely moves. In those two episodes the reward's best action is no
+       action, and a smaller dead-zone (the next arm) makes no action easier.
    - **Decision** (agreed before the runs):
      - `sigma_lo` stays 0.03.
      - The next arm is a smaller throttle dead-zone, or none, against this control.
