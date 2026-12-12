@@ -20,7 +20,13 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: pip install -e ".[test]"
-      - run: pytest -q -m "not tf"
+      - run: mkdir -p coverage-data && pytest -q -m "not tf" --cov
+        env:
+          COVERAGE_FILE: coverage-data/simulator-py${{ matrix.python }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-simulator-py${{ matrix.python }}
+          path: coverage-data/
 
   rl:
     # TensorFlow is a large install; keep it out of the simulator job so a slow or broken TF
@@ -35,4 +41,31 @@ jobs:
           cache: pip
       - run: pip install -e ".[test,rl]"
       # exit code 5 means "no tests selected": a pass until the first tf-marked test exists
-      - run: pytest -q -m tf || [ $? -eq 5 ]
+      - run: mkdir -p coverage-data && { pytest -q -m tf --cov || [ $? -eq 5 ]; }
+        env:
+          COVERAGE_FILE: coverage-data/rl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-rl
+          path: coverage-data/
+
+  coverage:
+    # One report over both jobs: the simulator tests alone leave ksp_sim/rl/ unmeasured.
+    # It reports and never fails the build; a minimum is the owner's call.
+    name: coverage (combined)
+    needs: [simulator, rl]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "coverage>=7"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-data
+          merge-multiple: true
+      - run: coverage combine coverage-data/*
+      - run: coverage report
+      - run: coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"

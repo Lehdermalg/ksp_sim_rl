@@ -32,6 +32,11 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.coverage
+.coverage.*
+coverage-data/
+htmlcov/
+coverage.xml
 .ipynb_checkpoints/
 build/
 dist/

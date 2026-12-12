@@ -10,6 +10,7 @@ put that payload into low Kerbin orbit (75 km).
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[test,viz]"
 pytest                                                  # the simulator test suite, no TensorFlow needed
+pytest --cov                                            # the same, with line and branch coverage of ksp_sim
 python -m ksp_sim.baselines circularise --velocity-factor 0.8 --plot
 python -m ksp_sim.baselines mission --plot              # pad -> 75 km orbit, scripted
 python -m ksp_sim.vehicle --out vehicle.png            # the parts table and a drawing of the stack

@@ -12,7 +12,7 @@ dependencies = ["numpy>=1.26"]
 
 [project.optional-dependencies]
 viz = ["matplotlib", "prettytable"]
-test = ["pytest>=8"]
+test = ["pytest>=8", "pytest-cov>=5"]
 rl = ["tensorflow>=2.16"]
 
 [tool.setuptools.packages.find]
@@ -23,3 +23,14 @@ include = ["ksp_sim*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = ["tf: needs TensorFlow (install the rl extra)"]
+
+[tool.coverage.run]
+# `pytest --cov` measures the package, branches included; the legacy DQN line is not measured.
+source = ["ksp_sim"]
+branch = true
+# CI combines the data of its jobs (the simulator matrix and the TensorFlow job) into one report.
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
