@@ -157,34 +157,242 @@ issues and PRs it links to.
      against `5b9f7c7`, give the same stable counts (0, 0 and 4 of 8), and 13 of the 24
      episodes are bit-identical. The other 11 end with 0.2–1.2 km/s less Δv left. In
      training, a burn now costs more propellant, which the reward's fuel term counts, so a run
-     diverges. A new control arm is needed on the final vehicle (Open).
+     diverges. A new control arm is needed on the final vehicle: link 9.
 
    **5c. `observed`: a failure without saturation** (from link 8's runs). Seed 2's curriculum
    peaks at 0.82 and σ never falls below 0.046, yet the run fails at epoch 77. Before #37, 5a
    found all 7 failures came after saturation; this one does not. So saturation is not
-   necessary for failure, and a σ floor raised to 0.06 alone (Open) would not have covered
-   this run.
+   necessary for failure, and a σ floor raised to 0.06 alone (link 9) would not have covered
+   this run. **A second instance:** link 9's sig06-s2. Its curriculum peaks at 0.762, σ stays
+   ≥ 0.074, it fails from epoch ~59 and it never burns.
+9. `predicted` → scored, **7 of 9 hold; the σ floor is not adopted.** These are the new control
+   arm on the frozen physics and link 5's check with a σ floor of 0.06.
+   - **Runs:**
+     - `configs/circularise.toml`, seeds 1–3 (`env_seed` 100000, 200000, 300000), 400 epochs
+       × 16 episodes.
+     - **Control** at `05e1f1a`: one stack with nose cones, inertial attitude. Local
+       `runs/ctrl-s1..3`.
+     - **σ floor** at `70ba2ac` = `05e1f1a` + `sigma_lo` (#52), with `--sigma-lo 0.06`. Local
+       `runs/sig06-s1..3`.
+     - Predictions were written before the runs (#28 comment 2026-12-11).
+   - **Terms used here:**
+     - **decay:** `evaluate` has no such outcome. Here, as in link 8's seed 2, it means a
+       `timeout` with the periapsis below 70 km.
+     - **fail:** link 1's definition. A failure epoch is the **first** epoch of the first
+       10-epoch window whose mean falls below 0.5; counted by the window's last epoch, add 9.
+     - **hold:** #28 uses it for ≥ 4/8 stable orbits in evaluation, and by that measure none of
+       these six runs holds. A run that merely does not fail is called that.
+   - **Evaluation** (8 episodes, hardest starts, 4000 steps, σ 0; periapses below are altitudes):
+     - **Stable orbits:** control 0, 0, 0 of 8; σ floor 0, 0, 1 of 8. On target: 0 of 48.
+     - **Seed 2, both arms:** never burns (Δv spent 0); 6 crash and 2 decay. Their
+       `per_episode` is identical, because a policy that never thrusts flies the same
+       trajectory whatever σ trained it.
+     - **ctrl-s3:** "engine stays on". 6 of 8 burn the tank dry at full throttle, 5 of them
+       escaping. Its training escape share over epochs 100–399 is 0.21; every other run's is
+       ≤ 0.01.
+     - **sig06-s1:** 5 crash with throttle ≤ 19 % of the second half. 3 burn the whole second
+       half and sit at periapsis 52–56 km.
+     - **ctrl-s1 ends on low, eccentric orbits; sig06-s3 circularises just under the
+       atmosphere.**
+       - ctrl-s1 (periapsis 19–65 km, e ≤ 0.074, 0 of 8 stable) splits three ways:
+         424242–424245 end at e 0.055–0.074, apoapsis 92–125 km and periapsis 19–26 km;
+         424246–424247 spend about 500 m/s, then sit engine-off on 49/27 km orbits;
+         424248–424249 spend nothing and are bit-identical to seed 2's episodes (their starts
+         are at 0.993 and 1.019 v_circ).
+       - sig06-s3: e ≤ 0.02, apoapsis 77–96 km, periapsis 51–69 km, and 1 of 8 stable (at
+         86.5/75.9 km).
+       - They score 0.96 and 1.01 reward per step in evaluation.
+       - Neither fails (link 1) in training; sig06-s3 ends at 0.99.
+   - **Training:**
+     - The curriculum reaches 0.998 at epochs 50, 49 and 75 in the control, and 48, never
+       (max 0.762) and 51 with the floor.
+     - By link 1's definition the control fails in seeds 2 and 3, from epochs ~167 and ~73,
+       and the floor in seed 2, from ~59. These are the first epochs of the window; by its last
+       epoch they are 176, 82 and 68.
+   - **Refuted:**
+     - "fewer runs end 'engine never lights' with the floor": 2 against 1;
+     - "the floor saturates later in each seed": seeds 1 and 3 saturate earlier.
+   - **The definition is too loose.** sig06-s3 counts as "engine never lights" because it
+     decays (as defined above) with the engine off, though it burned up to 568 m/s first. Counting only runs that
+     never burn still gives 1 against 1. From now on, "engine never lights" also requires
+     Δv spent < 50 m/s.
+   - **What it means:**
+     - On the frozen physics, the control flies 0/24 stable orbits, against link 8's 4/24 on
+       the old vehicle and attitude. Three seeds cannot separate the two.
+     - A σ floor does not move "engine never lights": seed 2 never burns in either arm. That
+       agrees with 5a and 5c: saturation, and so σ, is neither necessary nor sufficient.
+     - Of the three runs that do not fail (link 1: ctrl-s1, sig06-s1, sig06-s3), sig06-s3
+       circularises just under the atmosphere and ctrl-s1 ends on low eccentric orbits, and the
+       reward pays both almost in full. That is link 2 and L2 again, now on the frozen physics.
+     - **Two of the eight evaluation starts pay most for doing nothing,** the sharpest form of
+       L2. From 424248 (0.993 v_circ, ra/rp 69.8/52.5 km) a policy that never burns earns
+       **1.0071** per step, more than sig06-s3's one stable orbit (1.0064). From 424249
+       (1.019 v_circ, 118.4/64.6 km) it earns 0.979. Both periapses are inside the atmosphere,
+       yet neither orbit comes down within 4000 steps: 424248's apoapsis sinks from 69.8 to
+       65.7 km, and 424249's barely moves. In those two episodes the reward's best action is no
+       action, and a smaller dead-zone (the next arm) makes no action easier.
+   - **Decision** (agreed before the runs):
+     - `sigma_lo` stays 0.03.
+     - The next arm is a smaller throttle dead-zone, or none, against this control.
+     - No arm reaches stable orbits reliably (1/48), so the reward step stays after #28
+       point 3.
+
+   (#28 comments 2026-12-11)
+10. `predicted` → scored, **3 of 6 hold; no reward width reaches the target reliably, even from
+    one fixed one-burn start.** The owner put this before link 9's dead-zone arm.
+    - **Design:** one fixed start and a constant σ. Without them, the reward also drives the
+      curriculum and σ (L1); with them, the reward's width is the only variable.
+      - `configs/grazing.toml` at `4501a86` (#54): every episode starts horizontal at 75 km
+        with the periapsis at the surface (0.970 v_circ).
+      - The scripted controller circularises this start at 75.0/75.0 km for about 70 m/s.
+      - σ 0.06; 400 epochs × 16 episodes, 1200 steps.
+      - The one variable is `--reward-k-scale` 1, 10 or 100, which multiplies both reward k.
+        The 1/e width in semi-major axis is then ~213, ~67 and ~21 km.
+      - Seeds 1–3, the same in every arm. Local `runs/graz-k{1,10,100}-s{1,2,3}`.
+    - **Fixed-start evaluation** (σ 0, 4000 steps, 1 episode, since a fixed start at σ 0 is
+      deterministic; apsides as altitudes):
+      - On target: k1 0/3, **k10 1/3** (77.7/71.9 km, 104 m/s), k100 0/3.
+      - 7 of 9 runs end bound. Of those 7, 6 have a periapsis inside the atmosphere, at 38–69
+        km, and 1 is on target. The other 2 crash after step 1200, past the training horizon.
+      - The narrow arms' misses fall 0.8–3.8 km short of 70 km, a few m/s of burn. At k10 the
+        reward scores k10-s1's decaying 75.6/69.2 km 0.994, against 0.996 for k10-s3's
+        on-target orbit.
+    - **Hardest-set evaluation** (8 episodes, as link 9): stable 1, 3 and 5 of 24 for k1, k10
+      and k100; on target 2 of 72, both k10. Link 9's control was 0/24. k100-s1 is stable on 4
+      of the 5 near-circular starts.
+    - **Refuted:**
+      - "k10 stable in ≥ 2/3": 1/3, with s1 missing by 0.8 km;
+      - "k100 ends in escape in ≥ 2/3": 0/3. Two runs fly near-circular at 66–68 km periapsis,
+        and one burns the tank dry;
+      - "every run stable in ≤ 2/8 of the hardest set": k100-s1 has 4/8.
+    - **What it means:**
+      - **A narrow reward is found from this start.** k100 s1 and s2 end with the apoapsis
+        within 3.3 km of target. This refutes L2's "a narrow one is not found", at least for a
+        close start that needs one burn.
+      - **Width buys precision at the apoapsis:** k1 misses it by 8.1 and 22.5 km, k10 and k100
+        by 0.6–3.3 km.
+      - **Width does not move the periapsis above the atmosphere.** The reward has no term for
+        the atmosphere, so a decaying orbit and a stable one score almost the same (link 2,
+        link 9).
+      - The hardest-set trend (1, 3, 5 of 24) rests on 3 seeds per arm and is not separated
+        from seed spread.
+    - **Hypothesis** (owner, after the runs): a narrower reward makes the learned orbit more
+      precise.
+      - **Measure:** the apsides of the fixed-start episodes that end bound.
+      - **Supported for the apoapsis:** k1 misses it by 8.1 and 22.5 km. k10 and k100 miss by
+        0.6–3.3 km in all 5 of their runs that end bound without burning the tank dry.
+      - **Not shown for being on target:** 0, 1 and 0 of 3.
+      - **Hardest set:** stable 1, 3 and 5 of 24, which leans the same way but is within seed
+        spread.
+    - **Do the orbits inside the atmosphere crash?** Offline, each final orbit was flown again
+      and coasted with the engine off (dt 1) until a crash or 10⁶ s.
+      - **Every periapsis below 70 km crashes:** 38.0 km after 781 s, 47.3 and 46.4 km after
+        2.5 and 6.8 orbits, and 66.2, 68.2 and 69.2 km after 98, 135 and 160 orbits.
+      - **71.8 km (k10-s3) survives the full 10⁶ s.**
+      - Density is exactly 0 from 70 km up, so "stable" is the right line. But just inside it,
+        a crash comes days of simulated time later.
+      - **Consequence:** with γ 0.99, about 100 steps ahead, no episode length can show the
+        agent that crash; a check at the episode's end can.
+    - **Decision** (agreed before the runs): no arm reaches the target in ≥ 2/3 seeds, so width
+      is not the bottleneck.
+      - **Owner, after the runs:**
+        - k scale 10 is the base: it learned in 3 of 3 seeds and has the only on-target run.
+          k100 never learned in one seed, needed 214 epochs in another, and all three of its
+          final orbits decay.
+        - The next variable is a check at the episode's end: a step-limit end on an orbit that
+          is not stable counts as a crash. This comes before #40's offline check.
+      - **The check's design:**
+        - A constant penalty (the existing crash penalty), not one graded by periapsis depth
+          and not a share of the reward so far; the reasons are in #55.
+        - Run from this fixed start against k10, with seeds 1–3 (#55, predictions in the #28
+          comment of 2026-12-12).
+
+    (#28 comments 2026-12-11 and 2026-12-12)
+11. `predicted` → scored, **0 of 5 hold; a check at the episode's end does not reach the burn
+    it should shape.** Link 10's decision, run as one variable against k10.
+    - **Design:** `--decay-is-crash` at `c171224` (#55). A step-limit end on an orbit that is
+      not stable ends as `decaying`: the crash penalty (−5) and no bootstrap.
+      - With the flag off it trains bit-identically to `4501a86`, so link 10's k10 runs are
+        the control.
+      - `configs/grazing.toml --reward-k-scale 10`, seeds 1–3, 400 × 16 episodes, 1200 steps,
+        dt 1 s. Local `runs/graz-k10dc-s{1,2,3}`. Scored like link 10, with the check on in
+        evaluation.
+    - **Fixed start:** stable 0/3, on target 0/3; the control had 1/3 and 1/3.
+      - s1 crashes after 1517 m/s; s3 burns the tank dry and crashes.
+      - s2 ends at 82.4/64.8 km for 106 m/s, so it decays.
+    - **Hardest set:** stable 2/24, on target 0/24; the control had 3/24 and 2/24. s2's two
+      stable episodes are bound orbits with a ~2,600 km apoapsis that leave the domain.
+    - **Training, epochs 300–399:**
+      - `decaying` share: 0.42, 0.25 and 0.90.
+      - Reward per step: 0.82, 0.79 and 0.55; the control had 0.93, 0.92 and 0.84.
+      - Median value loss: 3.9, 0.23 and 8.4; the control had 0.04–0.06.
+      - Each seed swings for about a hundred epochs at a time between mostly stable endings and
+        nearly all `decaying`.
+    - **Refuted:**
+      - stable ≥ 2/3: 0/3;
+      - on target ≥ 2/3: 0/3;
+      - `decaying` share ≤ 0.2 in ≥ 2/3 seeds: 0.42, 0.25, 0.90;
+      - hardest set stable ≥ 3/24: 2/24.
+
+      "Stable runs spend 60–150 m/s" cannot be scored, because no run is stable.
+    - **What went wrong in the design:** the plan argued that with γ 0.99 the agent sees
+      about 100 steps ahead, so a crash days away is invisible. The episode's end is just as
+      far.
+      - **The burn comes early:** from this start the ship falls below 70 km 149 s in (Kepler,
+        engine off), so the burn that sets the periapsis comes within the first ~150 steps.
+      - **The check comes at step 1200.** Discounted over the ~1050 steps between, the −5
+        and the lost bootstrap (~100) are worth γ^1050 ≈ 2.6 × 10⁻⁵ of their size at the burn.
+      - **Only the last ~100 steps feel it,** and the observation has no time-to-go. The
+        critic cannot tell step 1150 from step 300 on the same orbit, which fits the value
+        loss.
+      - **The failed policies act late:** dc-s1 and dc-s3 keep the throttle open for 48 % and
+        96 % of the evaluation's second half; the control runs, 0 %. That fits, but it is an
+        interpretation.
+    - **Decision:**
+      - **The rule agreed before the runs** (stable ≤ 1/3) named a penalty graded by
+        periapsis depth next.
+      - **Not run as specified:** at the episode's end, a graded penalty has the same reach
+        problem.
+      - **Proposed instead:** the same idea on every step. The orbital reward counts zero
+        while the periapsis is below 70 km, a constant gate first, graded by depth if needed.
+        Same start, k10, seeds 1–3. At k10 a 69.2 km periapsis would then score 0 a step and
+        71.9 km 0.996, instead of 0.994 and 0.996.
+      - **The graded version exists:** #27's linear taper (link 3), from 1 at 70 km down to
+        0.5 at the surface. It was tested only on the full start distribution, where L1
+        confounds it. At 69.2 km it takes only 0.6 % off the reward, so the gate comes first.
+      - **The owner decides** which arm comes next. `decay_is_crash` stays off by default and
+        does not join the base.
+
+    (#28 comment 2026-12-12, scoring)
 
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
   curriculum's speed and the exploration. A reward comparison is then not one variable (link 3
   was confounded).
 - **L2.** A reward wide enough to be found everywhere does not separate success from failure; a
-  narrow one is not found.
+  narrow one is not found. *Refined by link 10:* from a close one-burn start, a reward 10× narrower
+  in k is found and gives the apoapsis within a few km. What no width separates is a periapsis just
+  inside the atmosphere from one just above it.
+- **L11.** A reward or penalty reaches only the decisions within about 1/(1 − γ) steps of it
+  (~100 at γ 0.99). Put it where the decision is made, not where the consequence shows: an
+  episode-end check did not reach a burn 1050 steps earlier (link 11).
 
 **Open:**
-- **first, the physics freeze** (ROADMAP, Stage 0):
-  - **the vehicle:** one stack (#46) with its three nose cones (#49, C3 link 5). Only parts
-    beyond the spreadsheet's empty mass (probe core, reaction wheels) are still unknown (#44);
-  - **the attitude:** inertial (#50, C2 link 8).
-
-  Then run a new control arm once, on the frozen physics: `configs/circularise.toml`, seeds
-  1–3, scored like link 8. Link 8's arm (`5b9f7c7`) flew the staged vehicle with the old
-  attitude and cannot be the control;
-- **a check of link 5 that could discriminate:** change one variable after saturation (a σ floor
-  of 0.06, or the curriculum capped at 0.9). Run it on seeds 1–3, and score it against that
-  new control arm. 5b makes this the check for "engine never lights"; 5c says it cannot be the
-  whole answer;
+- **the physics freeze** (ROADMAP, Stage 0) is for the owner to declare. Link 9's control arm
+  ran at `05e1f1a`, the commit it should name. Only parts beyond the spreadsheet's empty mass
+  (probe core, reaction wheels) are still unknown (#44);
+- **next, for the owner to choose:** a per-step gate, where the orbital reward counts zero
+  while the periapsis is below 70 km. It is against k10 from the grazing start, in place of
+  the episode-end graded penalty that link 11's rule named (link 11, L11);
+- **then the wide-plus-narrow reward** from the same start (#28 point 4). After that, a σ scan
+  (0.03, 0.06, 0.12), then back to the full start distribution;
+- #40's offline check (a Δv-to-apsis reward), if the check and the wide-plus-narrow reward do
+  not reach the target;
+- a smaller throttle dead-zone, or none, against link 9's control (link 9's decision; the owner
+  put link 10 first);
+- the curriculum capped at 0.9, link 5's other check, is untested;
+- an escape penalty (link 6's next variable) for "engine stays on", which is back in ctrl-s3
+  (link 9);
 - then #28's points 1–3 as one-variable runs on ≥ 3 seeds named before training. Two of them
   are still `hypothesis`: "drive the curriculum by a fixed skill measure" (from L1) and "a sum
   of a wide and a narrow term" (from L2);
