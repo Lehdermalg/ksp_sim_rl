@@ -647,8 +647,10 @@ stand-in, then learned on its own while the layers below it stay fixed.
    - **The first version failed seed 424242.** It assumed the vehicle was still at an apsis
      after a long burn and ordered tiny burns from the wrong point. Going apsis to apsis fixed
      that. (#59)
-2. `predicted`: **a learned helmsman** over the exact executor, trained on Gate 0a's start
-   distribution from epoch 0 with no curriculum.
+2. `predicted` → scored, **2 of 6 hold; the learned helmsman flies stable orbits, but too
+   high, because the k10 reward barely separates the band from a 20 km miss.** A learned
+   helmsman over the exact executor, trained on Gate 0a's start distribution from epoch 0 with
+   no curriculum.
    - **Setup:** PPO, 300 × 64 episodes, σ 0.05, seeds 1–3, `8be9524`, local `runs/helm-s1..3`.
    - **Reward,** terminal only:
      - −1 for a crash;
@@ -665,11 +667,55 @@ stand-in, then learned on its own while the layers below it stay fixed.
      - met: the owner decides on the tag, and the next approximation is a pilot that turns;
      - stable but not on target: σ annealed from 0.05 to 0.01;
      - not stable: read the episodes first.
+   - **Hardest set** (Gate 0a's evaluation, seeds 424242–424249, σ 0):
+     - stable 7/8, 3/8, 7/8; on target 1/8, 0/8, 0/8;
+     - median Δv 179.0, 104.8 and 212.8 m/s, against the scripted 74.2;
+     - mean decisions 2.9, 2.3 and 3.3.
+   - **Grazing start:** stable 3/3, on target 1/3 (s1: 78.68/74.14 km, 170.4 m/s, 2 burns).
+     s2 and s3 end at 93.6/70.5 and 96.6/74.5 km.
+   - **Training:**
+     - the mean return turns positive by epoch 150 in s3 and by epoch 200 in s1 and s2;
+     - it ends at +0.18, +0.07 and +0.18, and the best single episode reaches +0.88 to +1.00
+       from epoch 150 on;
+     - crashes fall from 15–26 of 64 at epoch 0 to 7–13;
+     - decaying endings rise from 0 to 13–26 of 64, with σ 0.05.
+   - **Scored:** held:
+     - Gate 0a not met;
+     - 2–4 decisions.
 
-   (#59 comment 2026-12-12)
+     Refuted:
+     - stable ≥ 6/8 in every seed (s2 3/8);
+     - on target ≥ 2/3 from the grazing start (1/3);
+     - median Δv ≤ 111 m/s (s1 and s3; s2's median episode is not stable);
+     - return above +0.5 before epoch 100 (it was still −0.23 to −0.26 there).
+   - **Reading the episodes** (the rule's "not stable" branch, for s2):
+     - **s1 and s3 get the periapsis right and the apoapsis too high.** s3's periapses are
+       74.0–77.4 km in 7 of 8, with apoapses at 91–101 km. A third burn at periapsis would
+       lower the apoapsis, and the policy does not order it.
+     - **The reward does not ask for it.** k10 pays 0.93 at 95.5/74.0 km against 1.00 on
+       target. That 0.07 is about 350 m/s of the Δv term, and σ 0.05 explores about
+       ±50 m/s. What k10 does separate is stable from decaying, by the factor 2, and that
+       is what all three seeds learned.
+     - **s2 stops after one burn, or none,** in 5 of 8 (2.3 decisions). Its 5 decaying
+       orbits have periapses at 57–68 km. From 1.019 v_circ it orders "done" at once. A decaying orbit near the target
+       pays about 0.47, a crash −1: a local optimum short of the second burn.
+     - This is L2 again, now without C1's reach problem (L11): the width of the reward
+       decides the precision, and k10 is wider than the ±5 km band.
+   - **Decision:** for the owner. The rule's σ anneal is for "stable but not on target";
+     the reading says the reward, not the noise, sets the precision. See Open.
+
+   (#59 comment 2026-12-12, prediction; #59 comment 2026-12-12, scoring)
 
 **Open:**
-- link 2's runs;
+- **the helmsman's precision** (link 2), one variable against link 2's runs, for the owner to
+  choose:
+  - a reward that separates the band: wide plus narrow, e.g. k10 + k300 (C1's #28 point 4,
+    still `hypothesis` there). k300 pays 0.88 at 80/75 km and 0.14 at 95/75 km, where k10
+    pays 1.00 and 0.94;
+  - or the rule's σ anneal, 0.05 to 0.01, on the k10 reward;
+- **L2 holds in C1 and C5:** by CLAUDE.md, a lesson across two chains becomes a rule there.
+  Proposed: "before training, tabulate the reward at the gate's edges: it must separate a
+  pass from a near miss by more than the noise in the return";
 - the captain: scripted first (the order is fixed at 75/75 km today), then learned where the
   answer is not analytic;
 - a pilot that turns, executing the same orders, scripted first;
