@@ -1,0 +1,325 @@
+"""The helmsman: a coarse agent that orders burns, and an executor that flies them exactly (#59,
+FINDINGS C5).
+
+Layers (#59; ROADMAP *Layers the end state needs*):
+
+    captain   = Guidance, manoeuvre level: which orbit to reach (here fixed: the order)
+    helmsman  = Guidance -> Control hand-over: which burns, where, how much, which way
+    pilot     = Control: throttle and attitude now
+
+This module has no pilot yet. An ordered burn is executed exactly: the vehicle points in the
+ordered direction at once, with no rotation, holds that inertial attitude, and burns at full
+throttle until the ordered delta-v is delivered (the last step throttled down to hit it). A
+pilot flying the same order would have to turn first; this is the idealised version, so the
+helmsman gets exactly what it asks for. Coasts between burns, and the burns themselves, use
+the simulator's own integrator, drag included.
+
+An episode is at most `DECISIONS_MAX` decisions. Each decision is three numbers in (0, 1):
+
+    u0  where:  the true anomaly at which to burn, 2 pi u0 (0.5 = apoapsis, 0 or 1 = periapsis).
+                The burn starts the next time the vehicle passes that point. On an orbit with
+                e < E_MIN (true anomaly undefined) or e >= 1, it starts now.
+    u1  how much: u1 <= DV_DEADZONE orders no burn and ends the episode ("done"); above it,
+                DV_MAX_MPS * (u1 - DV_DEADZONE) / (1 - DV_DEADZONE).
+    u2  which way: 2 pi (u2 - 0.5) from the velocity vector, positive towards radially out.
+                0.5 = prograde, 0 or 1 = retrograde.
+
+The orbit is judged at `EPISODE_S` (4000 s, as Gate 0a's evaluation): after the last decision
+the vehicle coasts there unless its orbit is already stable, which in vacuum it keeps.
+"""
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from ksp_sim.environment import Environment, is_on_target, is_stable_orbit
+from ksp_sim.reward import orbital_reward
+
+DECISIONS_MAX = 5
+DV_MAX_MPS = 1000.0
+DV_DEADZONE = 0.1
+E_MIN = 1.0e-3
+BURN_DT_S = 0.1
+COAST_DT_S = 1.0
+EPISODE_S = 4000.0
+OBS_DIM = 11
+ACTION_DIM = 3
+
+# Terminal reward. A crash is the worst outcome; otherwise the k10 orbital reward, halved
+# unless the orbit is stable (periapsis above the atmosphere), less a cost on delta-v.
+# The half keeps a gradient below 70 km (link 12: a flat region was not found) and still
+# separates 69 km from 71 km by a factor of two (link 10).
+REWARD_K_SCALE = 10.0
+CRASH_REWARD = -1.0
+DV_COST_PER_MPS = 0.2 / 1000.0
+
+
+@dataclass
+class Burn:
+    true_anomaly_rad: float
+    dv_mps: float
+    angle_rad: float
+
+
+def decode(action) -> Burn:
+    u = np.clip(np.asarray(action, dtype=float).reshape(-1), 0.0, 1.0)
+    dv = 0.0 if u[1] <= DV_DEADZONE else DV_MAX_MPS * (u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE)
+    return Burn(true_anomaly_rad=2.0 * math.pi * u[0], dv_mps=dv, angle_rad=2.0 * math.pi * (u[2] - 0.5))
+
+
+def encode(burn: Burn) -> np.ndarray:
+    """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done"."""
+    u0 = (burn.true_anomaly_rad % (2.0 * math.pi)) / (2.0 * math.pi)
+    u1 = 0.0 if burn.dv_mps <= 0.0 else DV_DEADZONE + (1.0 - DV_DEADZONE) * burn.dv_mps / DV_MAX_MPS
+    u2 = 0.5 + (((burn.angle_rad + math.pi) % (2.0 * math.pi)) - math.pi) / (2.0 * math.pi)
+    return np.clip(np.array([u0, u1, u2], dtype=float), 0.0, 1.0)
+
+
+# ------------------------------------------------------------------ orbit geometry
+def relative_state(ship, planet):
+    return ship.position_m - planet.position_m, np.asarray(ship.velocity_mps, dtype=float)
+
+
+def eccentricity_vector(ship, planet) -> np.ndarray:
+    r, v = relative_state(ship, planet)
+    mu = planet.gravitational_parameter
+    return ((v @ v - mu / np.linalg.norm(r)) * r - (r @ v) * v) / mu
+
+
+def true_anomaly(ship, planet) -> float:
+    """In [0, 2 pi): 0 at periapsis, pi at apoapsis. Undefined (returned as nan) for e < E_MIN."""
+    e_vec = eccentricity_vector(ship, planet)
+    e = float(np.linalg.norm(e_vec))
+    if e < E_MIN:
+        return float("nan")
+    r, v = relative_state(ship, planet)
+    cos_nu = float(np.clip(e_vec @ r / (e * np.linalg.norm(r)), -1.0, 1.0))
+    nu = math.acos(cos_nu)
+    return nu if r @ v >= 0.0 else 2.0 * math.pi - nu
+
+
+def burn_direction(ship, planet, angle_rad: float) -> np.ndarray:
+    """Unit vector `angle_rad` from the velocity, positive towards the radially-out side."""
+    r, v = relative_state(ship, planet)
+    v_hat = v / np.linalg.norm(v)
+    n_hat = np.array([-v_hat[1], v_hat[0]])
+    if n_hat @ r < 0.0:
+        n_hat = -n_hat
+    return math.cos(angle_rad) * v_hat + math.sin(angle_rad) * n_hat
+
+
+# ------------------------------------------------------------------ the executor
+class HelmsmanEpisode:
+    """One episode: a start state, up to `decisions_max` ordered burns, a judged final orbit."""
+
+    def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
+                 episode_s: float = EPISODE_S):
+        self.ship, self.planet = ship, planet
+        self.target_alt_m = target_alt_m
+        self.decisions_max = decisions_max
+        self.episode_s = episode_s
+        self.t = 0.0
+        self.decisions = 0
+        self.done = False
+        self.burns = []  # (t_start, ordered dv, delivered dv)
+        self.ship.throttle = 0.0
+        self.ship.pitch_rate_radps = 0.0
+        self.ship.calculate_properties(planet=planet)
+        self.ship.calculate_velocity_r_fi_mps(planet=planet)
+        self.ship.calculate_ra_rp(planet=planet)
+
+    @classmethod
+    def from_environment(cls, env: Environment, **kwargs) -> "HelmsmanEpisode":
+        """Take an `Environment`'s start state (fixed start or curriculum draw) and its vehicle."""
+        return cls(env.ship, env.planet, target_alt_m=env.target_alt_m, **kwargs)
+
+    # --------------------------------------------------------------- observation
+    def observe(self) -> np.ndarray:
+        ship, planet, tgt = self.ship, self.planet, self.target_alt_m
+        if ship.crashed:
+            return np.zeros(OBS_DIM)
+        a_t = planet.radius_m + tgt
+        v_t = planet.orbital_velocity_mps(tgt)
+        e = ship.eccentricity if np.isfinite(ship.eccentricity) else 2.0
+        a = ship.semi_major_axis_m if np.isfinite(ship.semi_major_axis_m) else 10.0 * a_t
+        ra = ship.r_apoapsis if np.isfinite(ship.r_apoapsis) else 10.0 * a_t
+        rp = ship.r_periapsis if np.isfinite(ship.r_periapsis) else 0.0
+        nu = true_anomaly(ship, planet)
+        sin_nu, cos_nu = (0.0, 0.0) if not np.isfinite(nu) else (math.sin(nu), math.cos(nu))
+        fuel0 = ship.initial_fuel_mass_kg if ship.initial_fuel_mass_kg > 0 else 1.0
+        obs = np.array([
+            (ship.current_alt_m - tgt) / tgt,
+            ship.velocity_r_fi_mps[0] / v_t,
+            ship.velocity_r_fi_mps[1] / v_t,
+            e,
+            (a - a_t) / a_t,
+            (rp - planet.radius_m) / tgt,
+            (ra - planet.radius_m) / tgt,
+            sin_nu,
+            cos_nu,
+            ship.total_fuel_mass_kg / fuel0,
+            (self.decisions_max - self.decisions) / self.decisions_max,
+        ], dtype=float)
+        return np.nan_to_num(np.clip(obs, -5.0, 5.0), nan=0.0)
+
+    # ------------------------------------------------------------------- motion
+    def _step(self, dt: float):
+        self.ship.make_force_iteration(dt=dt, planet=self.planet)
+        self.t += dt
+
+    def coast_to(self, nu_target: float):
+        """Engine off until the vehicle passes true anomaly `nu_target`, crashes, or the episode
+        ends. Returns at once if the true anomaly is undefined or the orbit is not bound."""
+        self.ship.throttle = 0.0
+        two_pi = 2.0 * math.pi
+        nu = true_anomaly(self.ship, self.planet)
+        if not np.isfinite(nu) or not (np.isfinite(self.ship.eccentricity) and self.ship.eccentricity < 1.0):
+            return
+        to_go = (nu_target - nu) % two_pi
+        if to_go < 1.0e-6 or to_go > two_pi - 1.0e-6:
+            return
+        while not self.ship.crashed and self.t < self.episode_s:
+            self._step(COAST_DT_S)
+            nu = true_anomaly(self.ship, self.planet)
+            if not np.isfinite(nu):
+                return
+            now = (nu_target - nu) % two_pi
+            if now > to_go:  # wrapped past the target
+                return
+            to_go = now
+
+    def coast_until(self, t_end: float):
+        self.ship.throttle = 0.0
+        while not self.ship.crashed and self.t < t_end:
+            self._step(min(COAST_DT_S, t_end - self.t))
+
+    def burn(self, dv_mps: float, angle_rad: float) -> float:
+        """Point along `angle_rad` from the velocity at once, hold that inertial attitude, and
+        burn until `dv_mps` of thrust acceleration is delivered or the tanks are dry. Returns
+        the delta-v delivered."""
+        ship = self.ship
+        d = burn_direction(ship, self.planet, angle_rad)
+        ship.attitude_rad = math.atan2(float(d[1]), float(d[0]))
+        ship.pitch_rate_radps = 0.0
+        start = ship.dv_spent_mps
+        while not ship.crashed and self.t < self.episode_s:
+            remaining = dv_mps - (ship.dv_spent_mps - start)
+            if remaining <= 1.0e-6:
+                break
+            ship.calculate_properties(planet=self.planet)
+            if ship.current_total_thrust_n <= 0.0:  # tanks dry
+                break
+            accel = ship.current_total_thrust_n / ship.total_mass_kg
+            ship.throttle = 100.0 * min(1.0, remaining / (accel * BURN_DT_S))
+            if not ship.engines_operational:  # needs the throttle set to tell
+                break
+            self._step(BURN_DT_S)
+        ship.throttle = 0.0
+        return ship.dv_spent_mps - start
+
+    # --------------------------------------------------------------------- step
+    def step(self, action) -> float:
+        """Carry out one decision. Returns the reward: 0 until the episode is done, then the
+        terminal reward."""
+        if self.done:
+            raise RuntimeError("episode is done")
+        order = decode(action)
+        self.decisions += 1
+        if order.dv_mps > 0.0:
+            self.coast_to(order.true_anomaly_rad)
+            if not self.ship.crashed and self.t < self.episode_s:
+                t0 = self.t
+                delivered = self.burn(order.dv_mps, order.angle_rad)
+                self.burns.append((t0, order.dv_mps, delivered))
+        if order.dv_mps <= 0.0 or self.decisions >= self.decisions_max or self.ship.crashed \
+                or self.t >= self.episode_s:
+            return self.finish()
+        return 0.0
+
+    def finish(self) -> float:
+        self.done = True
+        if not self.ship.crashed and not is_stable_orbit(self.ship, self.planet):
+            self.coast_until(self.episode_s)
+        return self.reward()
+
+    # ------------------------------------------------------------------- scoring
+    @property
+    def outcome(self) -> str:
+        if self.ship.crashed:
+            return "crashed"
+        if not (np.isfinite(self.ship.eccentricity) and self.ship.eccentricity < 1.0):
+            return "escaped"
+        if is_on_target(self.ship, self.planet, self.target_alt_m):
+            return "on_target"
+        return "stable" if is_stable_orbit(self.ship, self.planet) else "decaying"
+
+    def reward(self) -> float:
+        ship = self.ship
+        if ship.crashed:
+            return CRASH_REWARD
+        orb = orbital_reward(ship.r_apoapsis, ship.r_periapsis, self.planet.radius_m, self.target_alt_m,
+                             k_scale=REWARD_K_SCALE)
+        stable = is_stable_orbit(ship, self.planet)
+        return orb * (0.5 + 0.5 * stable) - DV_COST_PER_MPS * ship.dv_spent_mps
+
+
+# ------------------------------------------------------------------ scripted helmsman
+def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.ndarray:
+    """Apsis-to-apsis baseline, from vis-viva (CLAUDE.md, Verification: scripted first).
+
+    Every burn is along the velocity at an apsis and puts the other apsis at the target radius.
+    - On target: done.
+    - If one apsis is within `apsis_tol_m` of the target radius, burn at it: that sets the
+      other apsis to the target too.
+    - Otherwise fix the apsis further from the target, by burning at the other one.
+
+    A finite burn misses by a few km (a 400 m/s burn lasts ~26 s), so this takes 1 to 4 burns.
+    """
+    ship, planet = episode.ship, episode.planet
+    r_t = planet.radius_m + episode.target_alt_m
+    if is_on_target(ship, planet, episode.target_alt_m):
+        return encode(Burn(0.0, 0.0, 0.0))
+
+    ra, rp = ship.r_apoapsis, ship.r_periapsis
+    if not (np.isfinite(ra) and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0):
+        # not bound: brake along the velocity, here, to the speed of an orbit from here to r_t
+        r, v = relative_state(ship, planet)
+        r_now = float(np.linalg.norm(r))
+        v_needed = math.sqrt(2.0 * planet.gravitational_parameter * r_t / (r_now * (r_now + r_t)))
+        dv = v_needed - float(np.linalg.norm(v))
+        return encode(Burn(_now_or(ship, planet, 0.0), abs(dv), 0.0 if dv >= 0.0 else math.pi))
+
+    if abs(ra - r_t) <= apsis_tol_m:
+        at_apoapsis = True
+    elif abs(rp - r_t) <= apsis_tol_m:
+        at_apoapsis = False
+    else:
+        at_apoapsis = abs(rp - r_t) >= abs(ra - r_t)  # fix the worse apsis from the other one
+    return _apsis_burn(ship, planet, at_apoapsis, r_t)
+
+
+def _now_or(ship, planet, nu: float, tol_rad: float = 0.02) -> float:
+    """`nu`, or the vehicle's own true anomaly when it is within `tol_rad` of `nu` (so the burn
+    starts now rather than an orbit later)."""
+    nu_now = true_anomaly(ship, planet)
+    if not np.isfinite(nu_now):
+        return nu
+    return nu_now if abs(((nu - nu_now + math.pi) % (2.0 * math.pi)) - math.pi) < tol_rad else nu
+
+
+def _apsis_burn(ship, planet, at_apoapsis: bool, r_other: float) -> np.ndarray:
+    mu = planet.gravitational_parameter
+    r_a = ship.r_apoapsis if at_apoapsis else ship.r_periapsis
+    v_there = math.sqrt(mu * (2.0 / r_a - 1.0 / ship.semi_major_axis_m))
+    v_needed = math.sqrt(2.0 * mu * r_other / (r_a * (r_a + r_other)))
+    dv = v_needed - v_there
+    nu = _now_or(ship, planet, math.pi if at_apoapsis else 0.0)
+    return encode(Burn(nu, abs(dv), 0.0 if dv >= 0.0 else math.pi))
+
+
+def fly(episode: HelmsmanEpisode, policy) -> HelmsmanEpisode:
+    """Run `policy(episode) -> action` until the episode is done."""
+    while not episode.done:
+        episode.step(policy(episode))
+    return episode

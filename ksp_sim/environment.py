@@ -80,6 +80,16 @@ def is_stable_orbit(ship, planet) -> bool:
     )
 
 
+def is_on_target(ship, planet, target_alt_m: float, band_m: float = 5.0e3) -> bool:
+    """Gate 0a's criterion (`ROADMAP.md`): a stable orbit with both apsides within `band_m` of
+    the target altitude. `is_stable_orbit` alone also accepts an orbit far above the target:
+    taper seed 2 in #27 flew 8/8 "stable" orbits at 119-200 km periapsis (#36)."""
+    if not is_stable_orbit(ship, planet):
+        return False
+    r_target = planet.radius_m + target_alt_m
+    return bool(abs(ship.r_apoapsis - r_target) <= band_m and abs(ship.r_periapsis - r_target) <= band_m)
+
+
 class Environment(object):
     OBS_DIM = 11
 
