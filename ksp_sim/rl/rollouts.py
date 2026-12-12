@@ -19,6 +19,10 @@ def collect(
     base_seed: int = 0,
     sigma: float = None,
     sigma_lo: float = 0.03,
+    start_alt_m: float = None,
+    start_other_apsis_alt_m: float = None,
+    reward_k_scale: float = 1.0,
+    decay_is_crash: bool = False,
     verbose: bool = False,
 ):
     """Run `n_episodes`, return `(batch, stats)`.
@@ -44,6 +48,10 @@ def collect(
             progress_signal=progress_signal,
             sigma=sigma,
             sigma_lo=sigma_lo,
+            start_alt_m=start_alt_m,
+            start_other_apsis_alt_m=start_other_apsis_alt_m,
+            reward_k_scale=reward_k_scale,
+            decay_is_crash=decay_is_crash,
             seed=base_seed + 1000 * epoch + episode,
             epoch=epoch,
             episode=episode,

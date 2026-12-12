@@ -57,6 +57,29 @@ def start_altitude_noise_m(mean_step_reward, rng, target_alt_m: float) -> float:
     return float(rng.uniform(-cap, cap))
 
 
+def fixed_start_state(planet, start_alt_m: float, other_apsis_alt_m: float = None):
+    """Position and velocity for a horizontal start at `start_alt_m`, on the orbit whose other
+    apsis is at `other_apsis_alt_m` (None: circular). Vis-viva with both apsides known:
+    v^2 = 2 mu r2 / (r1 (r1 + r2))."""
+    r1 = planet.radius_m + float(start_alt_m)
+    r2 = r1 if other_apsis_alt_m is None else planet.radius_m + float(other_apsis_alt_m)
+    v0 = math.sqrt(2.0 * planet.gravitational_parameter * r2 / (r1 * (r1 + r2)))
+    return np.array([r1, 0.0]), np.array([0.0, v0])
+
+
+def is_stable_orbit(ship, planet) -> bool:
+    """Bound (e < 1, so the apoapsis is finite) with the whole orbit above the atmosphere, and
+    not crashed. An escape trajectory also has a finite periapsis above the atmosphere: the
+    eccentricity check is what rules it out."""
+    return bool(
+        not ship.crashed
+        and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0
+        and np.isfinite(ship.r_apoapsis)
+        and np.isfinite(ship.r_periapsis)
+        and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
+    )
+
+
 class Environment(object):
     OBS_DIM = 11
 
@@ -75,6 +98,10 @@ class Environment(object):
         progress_signal=None,
         sigma: float = None,
         sigma_lo: float = 0.03,
+        start_alt_m: float = None,
+        start_other_apsis_alt_m: float = None,
+        reward_k_scale: float = 1.0,
+        decay_is_crash: bool = False,
         seed: int = None,
         record_table: bool = False,
         max_pitch_rate_dps: float = 5.0,
@@ -100,6 +127,8 @@ class Environment(object):
         # explicit sigma (evaluation: 0) overrides the schedule.
         self.sigma = (exploration_sigma(progress_signal, sigma_lo=sigma_lo) if sigma is None
                       else float(sigma))
+        self.reward_k_scale = float(reward_k_scale)
+        self.decay_is_crash = bool(decay_is_crash)
 
         self.planet = Planets.Kerbin.value
         self.target_alt_m = target_alt_m
@@ -113,6 +142,11 @@ class Environment(object):
             # on the pad: at rest, engines off, pointing straight up
             position_m = np.array([self.planet.radius_m, 0.0])
             velocity_mps = np.array([0.0, 0.0])
+        elif start_alt_m is not None:
+            # a fixed start, no curriculum: horizontal at `start_alt_m`, which is one apsis; the
+            # other is at `start_other_apsis_alt_m` (the same altitude when None: circular).
+            # Apoapsis 75 km with the other apsis at 0 km is the grazing start (#28).
+            position_m, velocity_mps = fixed_start_state(self.planet, start_alt_m, start_other_apsis_alt_m)
         else:
             alt0 = self.target_alt_m + start_altitude_noise_m(progress_signal, self.rng, self.target_alt_m)
             alt0 = max(alt0, 5.0e3)
@@ -205,6 +239,7 @@ class Environment(object):
             r_periapsis=ship.r_periapsis,
             planet_radius_m=self.planet.radius_m,
             target_alt_m=self.target_alt_m,
+            k_scale=self.reward_k_scale,
         )
         fuel0 = ship.initial_fuel_mass_kg if ship.initial_fuel_mass_kg > 0 else 1.0
         fuel_frac = np.clip(ship.total_fuel_mass_kg / fuel0, 0.0, 1.0)
@@ -283,6 +318,15 @@ class Environment(object):
                 break
         else:
             self.terminated_reason = "timeout"
+            if self.decay_is_crash and not is_stable_orbit(self.ship, self.planet):
+                # An episode that runs out of steps on an orbit that is not stable (bound, with
+                # its periapsis above the atmosphere) ends as a crash would: the crash penalty
+                # on its last step, and no future from the critic. Without this, a periapsis at
+                # 69 km and one at 71 km differ by ~0.002 a step (FINDINGS C1 link 10), and the
+                # critic's bootstrap, ~100, is paid to both.
+                self.terminated_reason = "decaying"
+                self.episode_rewards[-1] += self.CRASH_PENALTY
+                self.episode_cumulated_rewards += self.CRASH_PENALTY
 
         self.final_obs = self.obs.copy()
         # Only the step limit is a truncation, whose future the critic supplies. A crash and an
