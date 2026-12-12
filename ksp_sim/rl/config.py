@@ -52,6 +52,8 @@ class TrainConfig:
     sigma: float = None            # constant exploration noise in place of the schedule
     reward_k_scale: float = 1.0    # multiplies both reward k: width ~213 km / sqrt(scale)
     decay_is_crash: bool = False   # a step-limit end on an orbit that is not stable is a crash
+    atmosphere_reward: str = "none"  # a periapsis in the air: "none", "gate" (reward 0) or
+                                     # "taper" (#27's linear taper), FINDINGS C1 link 11
 
     # --- bookkeeping ---
     save_every: int = 20

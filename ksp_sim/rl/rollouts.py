@@ -23,6 +23,7 @@ def collect(
     start_other_apsis_alt_m: float = None,
     reward_k_scale: float = 1.0,
     decay_is_crash: bool = False,
+    atmosphere_reward: str = "none",
     verbose: bool = False,
 ):
     """Run `n_episodes`, return `(batch, stats)`.
@@ -52,6 +53,7 @@ def collect(
             start_other_apsis_alt_m=start_other_apsis_alt_m,
             reward_k_scale=reward_k_scale,
             decay_is_crash=decay_is_crash,
+            atmosphere_reward=atmosphere_reward,
             seed=base_seed + 1000 * epoch + episode,
             epoch=epoch,
             episode=episode,

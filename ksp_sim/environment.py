@@ -12,7 +12,7 @@ import numpy as np
 from ksp_sim.controls import action_to_controls, gaussian_log_prob_np, sample_action
 from ksp_sim.mathutil import wrap_pi
 from ksp_sim.planet import Planets
-from ksp_sim.reward import orbital_reward
+from ksp_sim.reward import ATMOSPHERE_MODES, orbital_reward
 from ksp_sim.rocket import Rocket
 from ksp_sim.vehicle import PAYLOAD_KG, build_stack
 
@@ -102,6 +102,7 @@ class Environment(object):
         start_other_apsis_alt_m: float = None,
         reward_k_scale: float = 1.0,
         decay_is_crash: bool = False,
+        atmosphere_reward: str = "none",
         seed: int = None,
         record_table: bool = False,
         max_pitch_rate_dps: float = 5.0,
@@ -129,6 +130,9 @@ class Environment(object):
                       else float(sigma))
         self.reward_k_scale = float(reward_k_scale)
         self.decay_is_crash = bool(decay_is_crash)
+        if atmosphere_reward not in ATMOSPHERE_MODES:
+            raise ValueError(f"atmosphere_reward must be one of {ATMOSPHERE_MODES}, not {atmosphere_reward!r}")
+        self.atmosphere_reward = atmosphere_reward
 
         self.planet = Planets.Kerbin.value
         self.target_alt_m = target_alt_m
@@ -240,6 +244,8 @@ class Environment(object):
             planet_radius_m=self.planet.radius_m,
             target_alt_m=self.target_alt_m,
             k_scale=self.reward_k_scale,
+            atmosphere=self.atmosphere_reward,
+            atmosphere_m=self.planet.altitude_cutoff_m,
         )
         fuel0 = ship.initial_fuel_mass_kg if ship.initial_fuel_mass_kg > 0 else 1.0
         fuel_frac = np.clip(ship.total_fuel_mass_kg / fuel0, 0.0, 1.0)
