@@ -165,7 +165,7 @@ def train(config: TrainConfig, run_dir: str, resume: bool = False, log=_log) -> 
             sigma_lo=config.sigma_lo, start_alt_m=config.start_alt_m,
             start_other_apsis_alt_m=config.start_other_apsis_alt_m,
             reward_k_scale=config.reward_k_scale, decay_is_crash=config.decay_is_crash,
-            verbose=verbose,
+            atmosphere_reward=config.atmosphere_reward, verbose=verbose,
         )
 
         obs = tf.constant(batch["obs"])
@@ -253,6 +253,8 @@ def main(argv=None) -> int:
     p.add_argument("--reward-k-scale", type=float, help="multiplies both reward k (default 1)")
     p.add_argument("--decay-is-crash", action="store_const", const=True,
                    help="end an episode that runs out of steps on an unstable orbit as a crash")
+    p.add_argument("--atmosphere-reward", choices=("none", "gate", "taper"),
+                   help="a periapsis in the air: reward 0 (gate) or #27's taper (default none)")
     args = p.parse_args(argv)
 
     if args.resume:
@@ -263,6 +265,7 @@ def main(argv=None) -> int:
             max_steps=args.max_steps, seed=args.seed, env_seed=args.env_seed,
             learning_rate=args.learning_rate, sigma_lo=args.sigma_lo, sigma=args.sigma,
             reward_k_scale=args.reward_k_scale, decay_is_crash=args.decay_is_crash,
+            atmosphere_reward=args.atmosphere_reward,
         )
     train(config, args.run_dir, resume=args.resume)
     return 0

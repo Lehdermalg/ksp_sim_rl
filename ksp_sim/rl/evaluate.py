@@ -102,6 +102,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         env = Environment(model=model, reinforcement_learning=True, dt=config.dt, max_steps=max_steps,
                           progress_signal=HARDEST, sigma=0.0, seed=seed + k, record_table=plot and k == 0,
                           reward_k_scale=config.reward_k_scale, decay_is_crash=config.decay_is_crash,
+                          atmosphere_reward=config.atmosphere_reward,
                           **start_kwargs)
         ship, planet = env.ship, env.planet
         v_circ0 = planet.orbital_velocity_mps(altitude_m=ship.current_alt_m)
@@ -141,6 +142,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         "start_distribution": start_distribution,
         "reward_k_scale": config.reward_k_scale,
         "decay_is_crash": config.decay_is_crash,
+        "atmosphere_reward": config.atmosphere_reward,
         "target_alt_km": round(float(env.target_alt_m) / 1e3, 3),
         "band_km": band_km,
         "stable_orbits": sum(e["stable_orbit"] for e in episodes_out),
