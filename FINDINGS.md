@@ -364,6 +364,47 @@ issues and PRs it links to.
         does not join the base.
 
     (#28 comment 2026-12-12, scoring)
+12. `predicted` → scored, **4 of 5 hold; neither a gate nor #27's taper beats the control from
+    the grazing start.** The owner's choice after link 11: the gate, cross-checked against the
+    taper, to see whether the taper is worth building in.
+    - **Design:** `--atmosphere-reward gate|taper` at `269420a` (#58), each one variable against
+      link 10's k10 runs.
+      - With the option at `none`, training is bit-identical to main.
+      - **gate:** the orbital reward is 0 while the periapsis is below 70 km.
+      - **taper:** #27's linear taper, ×1 at 70 km to ×0.5 at the surface.
+      - Same config, seeds, scoring and evaluation as link 11. Local
+        `runs/graz-k10{gate,taper}-s{1,2,3}`.
+    - **Fixed start:**
+      - gate: stable 1/3, on target 0/3. gate-s2 reaches 89.4/85.5 km for 697 m/s.
+      - taper: stable 1/3, on target 0/3. taper-s2 reaches 80.1/75.4 km for 223 m/s, with the
+        apoapsis 0.14 km outside the band.
+      - The control had 1/3 and 1/3.
+    - **Hardest set:**
+      - gate: stable 4/24, on target 0/24.
+      - taper: stable 1/24, on target 0/24.
+      - The control had 3/24 and 2/24.
+    - **The gate's flat region:** gate-s1 and gate-s3 never earned more than the alive bonus
+      (0.005 a step). Both drifted into link 6's "engine stays on" escape. gate-s2 found the
+      gate only at epoch 380 of 400.
+    - **Taper:** it learns in 3/3 seeds, with the first epoch at ≥ 8/16 step-limit endings at
+      22, 31 and 24. Its periapses are no better than the control's: 75.4 km, 46.1 km, and one
+      escape.
+    - **Scored:** held:
+      - gate found in ≤ 2/3 seeds (1/3);
+      - every seed that found it is stable;
+      - taper learns in 3/3;
+      - taper stable ≤ 1/3.
+
+      Refuted: "every stable fixed-start run is on target, for 60–150 m/s".
+    - **Decision** (rule agreed before the runs):
+      - **The taper is not built in.** It is 1/3 against 1/3; the rule needed ≥ 2 more stable
+        seeds. It stays an option.
+      - **The gate on its own is not found.** The rule's next C1 arm is the gate with a
+        scaled-down taper below it.
+      - **The owner moved the next work to a layered agent** (#59, chain C5). That arm stays
+        open here.
+
+    (#28 comment 2026-12-12, gate and taper)
 
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
@@ -381,9 +422,8 @@ issues and PRs it links to.
 - **the physics freeze** (ROADMAP, Stage 0) is declared at `05e1f1a`, where link 9's control
   arm ran. Parts beyond the spreadsheet's empty mass (probe core, reaction wheels) are outside
   it (#44): adding any later is a physics change;
-- **next, for the owner to choose:** a per-step gate, where the orbital reward counts zero
-  while the periapsis is below 70 km. It is against k10 from the grazing start, in place of
-  the episode-end graded penalty that link 11's rule named (link 11, L11);
+- **paused for chain C5** (the owner, 2026-12-12): the gate with a scaled-down taper below it,
+  i.e. a slope plus a step at 70 km, from the grazing start (link 12's rule);
 - **then the wide-plus-narrow reward** from the same start (#28 point 4). After that, a σ scan
   (0.03, 0.06, 0.12), then back to the full start distribution;
 - #40's offline check (a Δv-to-apsis reward), if the check and the wide-plus-narrow reward do
