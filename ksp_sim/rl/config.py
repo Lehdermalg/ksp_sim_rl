@@ -49,6 +49,7 @@ class TrainConfig:
     start_other_apsis_alt_m: float = None  # the other apsis of that start; None = circular
     sigma: float = None            # constant exploration noise in place of the schedule
     reward_k_scale: float = 1.0    # multiplies both reward k: width ~213 km / sqrt(scale)
+    decay_is_crash: bool = False   # a step-limit end on an orbit that is not stable is a crash
 
     # --- bookkeeping ---
     save_every: int = 20

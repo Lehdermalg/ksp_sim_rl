@@ -163,7 +163,8 @@ def train(config: TrainConfig, run_dir: str, resume: bool = False, log=_log) -> 
             epoch=epoch, progress_signal=progress_signal, discount_factor=config.discount_factor,
             gae_lambda=config.gae_lambda, base_seed=config.env_seed, sigma=config.sigma,
             start_alt_m=config.start_alt_m, start_other_apsis_alt_m=config.start_other_apsis_alt_m,
-            reward_k_scale=config.reward_k_scale, verbose=verbose,
+            reward_k_scale=config.reward_k_scale, decay_is_crash=config.decay_is_crash,
+            verbose=verbose,
         )
 
         obs = tf.constant(batch["obs"])
@@ -247,6 +248,8 @@ def main(argv=None) -> int:
     p.add_argument("--learning-rate", type=float)
     p.add_argument("--sigma", type=float, help="constant exploration noise (default: the schedule)")
     p.add_argument("--reward-k-scale", type=float, help="multiplies both reward k (default 1)")
+    p.add_argument("--decay-is-crash", action="store_const", const=True,
+                   help="end an episode that runs out of steps on an unstable orbit as a crash")
     args = p.parse_args(argv)
 
     if args.resume:
@@ -256,6 +259,7 @@ def main(argv=None) -> int:
             args.config, epochs=args.epochs, episodes_per_epoch=args.episodes_per_epoch,
             max_steps=args.max_steps, seed=args.seed, env_seed=args.env_seed,
             learning_rate=args.learning_rate, sigma=args.sigma, reward_k_scale=args.reward_k_scale,
+            decay_is_crash=args.decay_is_crash,
         )
     train(config, args.run_dir, resume=args.resume)
     return 0

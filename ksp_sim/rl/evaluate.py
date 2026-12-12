@@ -32,23 +32,10 @@ import warnings
 import numpy as np
 
 from ksp_sim.controls import action_to_controls
-from ksp_sim.environment import Environment
+from ksp_sim.environment import Environment, is_stable_orbit  # noqa: F401 (re-exported)
 from ksp_sim.rl.config import TrainConfig
 
 HARDEST = 1.0e6  # a progress signal past the top of the curriculum: full start distribution
-
-
-def is_stable_orbit(ship, planet) -> bool:
-    """Bound (e < 1, so the apoapsis is finite) with the whole orbit above the atmosphere, and
-    not crashed. An escape trajectory also has a finite periapsis above the atmosphere: the
-    eccentricity check is what rules it out."""
-    return bool(
-        not ship.crashed
-        and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0
-        and np.isfinite(ship.r_apoapsis)
-        and np.isfinite(ship.r_periapsis)
-        and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
-    )
 
 
 def is_on_target(ship, planet, target_alt_m: float, band_m: float = 5.0e3) -> bool:
@@ -114,7 +101,8 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
     for k in range(episodes):
         env = Environment(model=model, reinforcement_learning=True, dt=config.dt, max_steps=max_steps,
                           progress_signal=HARDEST, sigma=0.0, seed=seed + k, record_table=plot and k == 0,
-                          reward_k_scale=config.reward_k_scale, **start_kwargs)
+                          reward_k_scale=config.reward_k_scale, decay_is_crash=config.decay_is_crash,
+                          **start_kwargs)
         ship, planet = env.ship, env.planet
         v_circ0 = planet.orbital_velocity_mps(altitude_m=ship.current_alt_m)
         start_vf = ship.norm_velocity_mps / v_circ0
@@ -152,6 +140,7 @@ def evaluate(run_dir: str, weights: str = None, episodes: int = 8, max_steps: in
         "sigma": 0.0,
         "start_distribution": start_distribution,
         "reward_k_scale": config.reward_k_scale,
+        "decay_is_crash": config.decay_is_crash,
         "target_alt_km": round(float(env.target_alt_m) / 1e3, 3),
         "band_km": band_km,
         "stable_orbits": sum(e["stable_orbit"] for e in episodes_out),

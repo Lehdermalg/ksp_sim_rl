@@ -67,6 +67,19 @@ def fixed_start_state(planet, start_alt_m: float, other_apsis_alt_m: float = Non
     return np.array([r1, 0.0]), np.array([0.0, v0])
 
 
+def is_stable_orbit(ship, planet) -> bool:
+    """Bound (e < 1, so the apoapsis is finite) with the whole orbit above the atmosphere, and
+    not crashed. An escape trajectory also has a finite periapsis above the atmosphere: the
+    eccentricity check is what rules it out."""
+    return bool(
+        not ship.crashed
+        and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0
+        and np.isfinite(ship.r_apoapsis)
+        and np.isfinite(ship.r_periapsis)
+        and ship.r_periapsis > planet.radius_m + planet.altitude_cutoff_m
+    )
+
+
 class Environment(object):
     OBS_DIM = 11
 
@@ -87,6 +100,7 @@ class Environment(object):
         start_alt_m: float = None,
         start_other_apsis_alt_m: float = None,
         reward_k_scale: float = 1.0,
+        decay_is_crash: bool = False,
         seed: int = None,
         record_table: bool = False,
         max_pitch_rate_dps: float = 5.0,
@@ -110,6 +124,7 @@ class Environment(object):
         self.progress_signal = progress_signal
         self.sigma = exploration_sigma(progress_signal) if sigma is None else float(sigma)
         self.reward_k_scale = float(reward_k_scale)
+        self.decay_is_crash = bool(decay_is_crash)
 
         self.planet = Planets.Kerbin.value
         self.target_alt_m = target_alt_m
@@ -299,6 +314,15 @@ class Environment(object):
                 break
         else:
             self.terminated_reason = "timeout"
+            if self.decay_is_crash and not is_stable_orbit(self.ship, self.planet):
+                # An episode that runs out of steps on an orbit that is not stable (bound, with
+                # its periapsis above the atmosphere) ends as a crash would: the crash penalty
+                # on its last step, and no future from the critic. Without this, a periapsis at
+                # 69 km and one at 71 km differ by ~0.002 a step (FINDINGS C1 link 10), and the
+                # critic's bootstrap, ~100, is paid to both.
+                self.terminated_reason = "decaying"
+                self.episode_rewards[-1] += self.CRASH_PENALTY
+                self.episode_cumulated_rewards += self.CRASH_PENALTY
 
         self.final_obs = self.obs.copy()
         # Only the step limit is a truncation, whose future the critic supplies. A crash and an
