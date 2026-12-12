@@ -215,20 +215,69 @@ issues and PRs it links to.
        point 3.
 
    (#28 comments 2026-12-11)
+10. `predicted` → scored, **3 of 6 hold; no reward width reaches the target reliably, even from
+    one fixed one-burn start.** The owner put this before link 9's dead-zone arm.
+    - **Design:** one fixed start and a constant σ. Without them, the reward also drives the
+      curriculum and σ (L1); with them, the reward's width is the only variable.
+      - `configs/grazing.toml` at `4501a86` (#54): every episode starts horizontal at 75 km
+        with the periapsis at the surface (0.970 v_circ).
+      - The scripted controller circularises this start at 75.0/75.0 km for about 70 m/s.
+      - σ 0.06; 400 epochs × 16 episodes, 1200 steps.
+      - The one variable is `--reward-k-scale` 1, 10 or 100, which multiplies both reward k.
+        The 1/e width in semi-major axis is then ~213, ~67 and ~21 km.
+      - Seeds 1–3, the same in every arm. Local `runs/graz-k{1,10,100}-s{1,2,3}`.
+    - **Fixed-start evaluation** (σ 0, 4000 steps, 1 episode, since a fixed start at σ 0 is
+      deterministic; apsides as altitudes):
+      - On target: k1 0/3, **k10 1/3** (77.7/71.9 km, 104 m/s), k100 0/3.
+      - 7 of 9 runs end bound. Of those 7, 6 have a periapsis inside the atmosphere, at 38–69
+        km, and 1 is on target. The other 2 crash after step 1200, past the training horizon.
+      - The narrow arms' misses fall 0.8–3.8 km short of 70 km, a few m/s of burn. At k10 the
+        reward scores k10-s1's decaying 75.6/69.2 km 0.994, against 0.996 for k10-s3's
+        on-target orbit.
+    - **Hardest-set evaluation** (8 episodes, as link 9): stable 1, 3 and 5 of 24 for k1, k10
+      and k100; on target 2 of 72, both k10. Link 9's control was 0/24. k100-s1 is stable on 4
+      of the 5 near-circular starts.
+    - **Refuted:**
+      - "k10 stable in ≥ 2/3": 1/3, with s1 missing by 0.8 km;
+      - "k100 ends in escape in ≥ 2/3": 0/3. Two runs fly near-circular at 66–68 km periapsis,
+        and one burns the tank dry;
+      - "every run stable in ≤ 2/8 of the hardest set": k100-s1 has 4/8.
+    - **What it means:**
+      - **A narrow reward is found from this start.** k100 s1 and s2 end with the apoapsis
+        within 3.3 km of target. This refutes L2's "a narrow one is not found", at least for a
+        close start that needs one burn.
+      - **Width buys precision at the apoapsis:** k1 misses it by 8.1 and 22.5 km, k10 and k100
+        by 0.6–3.3 km.
+      - **Width does not move the periapsis above the atmosphere.** The reward has no term for
+        the atmosphere, so a decaying orbit and a stable one score almost the same (link 2,
+        link 9).
+      - The hardest-set trend (1, 3, 5 of 24) rests on 3 seeds per arm and is not separated
+        from seed spread.
+    - **Decision** (agreed before the runs): no arm reaches the target in ≥ 2/3 seeds, so width
+      is not the bottleneck. Next, #40's offline check (a Δv-to-apsis reward with a narrow term
+      at Gate 0a's band and a term for the atmosphere), scored on these final orbits and link
+      9's. Then one run of it from this fixed start, at this σ and these seeds, against k10.
+
+    (#28 comments 2026-12-11 and 2026-12-12)
 
 **Lessons**
 - **L1.** The curriculum and σ are driven by the reward, so a reward change also changes the
   curriculum's speed and the exploration. A reward comparison is then not one variable (link 3
   was confounded).
 - **L2.** A reward wide enough to be found everywhere does not separate success from failure; a
-  narrow one is not found.
+  narrow one is not found. *Refined by link 10:* from a close one-burn start, a reward 10× narrower
+  in k is found and gives the apoapsis within a few km. What no width separates is a periapsis just
+  inside the atmosphere from one just above it.
 
 **Open:**
 - **the physics freeze** (ROADMAP, Stage 0) is for the owner to declare. Link 9's control arm
   ran at `05e1f1a`, the commit it should name. Only parts beyond the spreadsheet's empty mass
   (probe core, reaction wheels) are still unknown (#44);
-- **the next arm:** a smaller throttle dead-zone, or none, against link 9's control. Seeds 1–3,
-  predictions written before training (link 9's decision);
+- **next, #40's offline check** (link 10's decision). Score a Δv-to-apsis reward with an
+  atmosphere term on link 9's and link 10's final orbits. Then one run from link 10's fixed start
+  against k10, with seeds 1–3 and predictions written before training;
+- a smaller throttle dead-zone, or none, against link 9's control (link 9's decision; the owner
+  put link 10 first);
 - the curriculum capped at 0.9, link 5's other check, is untested;
 - an escape penalty (link 6's next variable) for "engine stays on", which is back in ctrl-s3
   (link 9);
