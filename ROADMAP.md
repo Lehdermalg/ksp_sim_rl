@@ -68,9 +68,15 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     (`dv_spent_mps`, #42): the first report undercounted staging (C2, link 6).
     So the gate can be flown in this simulator, as CLAUDE.md's Verification rule asks. (Chain
     C2, links 5–7)
-  - **How far off it is:** none of the nine runs so far flies a single orbit inside the band.
-    Taper seed 2 flew 8/8 stable orbits at 119–200 km periapsis. That passes `stable_orbit`
-    but not this gate, which is right.
+  - **How far off it is:** far. The best is 2 of 24 on target on this evaluation, where the bar
+    needs 6 of 8 on each seed.
+    - **From the hardest-start curriculum:** no orbit inside the band yet. That covers the
+      nine runs before C1 link 9 and link 9's six (0 of 48). Taper seed 2 flew 8/8 stable
+      orbits at 119–200 km periapsis. That passes `stable_orbit` but not this gate, which is
+      right.
+    - **Trained from the grazing start (C1 link 10):** reward k scale 10 flies 2 of its 24
+      episodes on target here, one each from seeds 1 and 3. It is on target from its own training
+      start in 1 of 3 seeds.
 - **Gate 0b, launch:** a learned policy flies from the pad to the Gate 0a orbit.
   - **The bar:** ≥ 6/8 episodes on each of 3 pre-named seeds, with Δv no more than X % above
     the best scripted ascent (#29).
