@@ -384,11 +384,15 @@ issues and PRs it links to.
       - taper: stable 1/24, on target 0/24.
       - The control had 3/24 and 2/24.
     - **The gate's flat region:** gate-s1 and gate-s3 never earned more than the alive bonus
-      (0.005 a step). Both drifted into link 6's "engine stays on" escape. gate-s2 found the
-      gate only at epoch 380 of 400.
+      (0.005 a step), and gate-s2 found the gate only at epoch 380 of 400. They end differently:
+      - gate-s1 drifted into link 6's "engine stays on" escape (every episode of epochs
+        300–399);
+      - gate-s3 ended 92 % of epochs 300–399 at the step limit on the alive bonus, with its
+        periapsis below 70 km. It escapes only in the σ 0 evaluation.
     - **Taper:** it learns in 3/3 seeds, with the first epoch at ≥ 8/16 step-limit endings at
       22, 31 and 24. Its periapses are no better than the control's: 75.4 km, 46.1 km, and one
-      escape.
+      escape. taper-s1 reached curriculum 0.97 by epoch 100, then collapsed into escape:
+      72 % of its episodes in epochs 300–399 escape (C1's Open item, the escape penalty).
     - **Scored:** held:
       - gate found in ≤ 2/3 seeds (1/3);
       - every seed that found it is stable;
