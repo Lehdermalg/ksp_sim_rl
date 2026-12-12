@@ -673,8 +673,8 @@ stand-in, then learned on its own while the layers below it stay fixed.
 - the captain: scripted first (the order is fixed at 75/75 km today), then learned where the
   answer is not analytic;
 - a pilot that turns, executing the same orders, scripted first;
-- where the pilot's gate goes: before Gate 0b, or as part of it (the owner's call). Gate 0a
-  needs only the helmsman over the exact executor (the owner, 2026-12-12);
+- the pilot's gate is Gate 0p, between Gate 0a and Gate 0b (the owner, 2026-12-12; ROADMAP).
+  Gate 0a needs only the helmsman over the exact executor;
 - the helmsman's next approximation (the owner, 2026-12-12):
   - rotations become decisions, executed at a finite turn rate;
   - the throttle is a choice, not full or nothing.

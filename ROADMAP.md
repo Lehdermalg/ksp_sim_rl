@@ -58,7 +58,7 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   ±5 km of 75 km, from the hardest starts.
   - **A layered system counts** (the owner, 2026-12-12; #59). A learned helmsman over the exact
     executor (orders flown without turning) is enough on its own. The result states which
-    layers were learned and what executed the burns. A pilot that turns is a later gate.
+    layers were learned and what executed the burns. A pilot that turns is Gate 0p.
   - **The bar:** ≥ 6/8 evaluation episodes on **each of 3 seeds named before training**, all
     of them, so a best-of-many selection can't meet it. (#28, #31, #27, #16; chain C1)
   - **The evaluation is fixed too:** `evaluate`'s defaults, i.e. the hardest start
@@ -85,7 +85,25 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     - **Trained from the grazing start (C1 link 10):** reward k scale 10 flies 2 of its 24
       episodes on target here, one each from seeds 1 and 3. It is on target from its own training
       start in 1 of 3 seeds.
+- **Gate 0p, the pilot:** a pilot that turns flies Gate 0a's orders (the owner, 2026-12-12;
+  #59).
+  - **What changes from Gate 0a:** the exact executor is replaced by a pilot. It turns at the
+    vehicle's rate and sets the throttle, where the exact executor points instantly and burns
+    at full throttle. Everything else stays: the orders and Gate 0a's evaluation.
+  - **One learned layer:** the orders come from the scripted helmsman, so the pilot is the only
+    learned layer.
+  - **The bar:** ≥ 6/8 on target on each of 3 seeds named before training, with Δv no more
+    than X % above the exact executor's on the same orders. A scripted pilot flies it first
+    and sets X.
+  - **Training set:** orders sampled from the scripted and learned helmsmen across start
+    states, with perturbations, so the pilot learns "deliver this Δv in this direction" and
+    not one task.
+  - **Why before Gate 0b:** in orbit the burns are short and drag-free, and the exact executor
+    gives an exact reference. An ascent is continuous steering in the atmosphere, the pilot's
+    hardest job. Testing the pilot for the first time there would add two new things in one
+    gate. (Chain C5)
 - **Gate 0b, launch:** a learned policy flies from the pad to the Gate 0a orbit.
+  - **After Gate 0p:** the launch is ordered by the upper layers and flown by the pilot (#59).
   - **The bar:** ≥ 6/8 episodes on each of 3 pre-named seeds, with Δv no more than X % above
     the best scripted ascent (#29).
   - X is set once #29 has its number. Beating the baseline is #30's research question, not
@@ -240,6 +258,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-12: Gate 0p, the pilot, sits between Gate 0a and Gate 0b (#59): a pilot that turns
+  flies Gate 0a's orders, scripted pilot first.
 - 2026-12-12: Gate 0a counts a layered system (#59): a learned helmsman over the exact executor
   is enough, with the layers named in the result. The layer table maps #59's captain, helmsman and
   pilot. Chain C5 follows it.
