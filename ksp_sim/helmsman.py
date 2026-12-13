@@ -151,7 +151,8 @@ class HelmsmanEpisode:
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear"):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
-        _check_encoding(dv_encoding)
+        if dv_encoding not in DV_ENCODINGS:
+            raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
         self.ship, self.planet = ship, planet
         self.target_alt_m = target_alt_m
         self.reward_mode = reward
