@@ -115,13 +115,15 @@ L5–L8; the other lessons sit in the chains they came from.
 [Full log](findings/C5.md).
 - **Status: active.**
 - **Believed now:** with ~3 decisions per episode, C1's reach problem is gone. The learned
-  helmsman flies stable orbits but stops before the finishing burn (link 2). Paying 8× more
-  for that burn, with the Δv-to-target reward, did not make it order the burn (link 3), so
-  the reward's precision is not the whole story. Untested: σ 0.05 samples a 10–20 m/s burn
-  too rarely.
+  helmsman flies stable orbits but stops one burn short (links 2 and 3). Paying up to 8×
+  more for that burn, with the Δv-to-target reward, did not make it order the burn (link 3),
+  so the reward's precision is not the whole story. Hypothesis: the finishing burn is a narrow
+  target next to "done", which σ 0.05 samples too rarely; the action encoding can refute it,
+  the plain σ anneal cannot.
 - **Best:** k10, 17/24 stable and 1/24 on target on seeds 1–3 (link 2); 26/40 and 1/40 on
   seeds 1–5 (link 3).
-- **Next:** for the owner (link 3): the σ anneal, the observation, and whether to keep `dv`;
+- **Next:** for the owner (link 3): the action encoding, a σ schedule, the observation, and
+  whether to keep `dv`;
   then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
@@ -170,7 +172,7 @@ L5–L8; the other lessons sit in the chains they came from.
 |---|---|---|
 | [1](findings/C5.md#c5-1) | observed | The exact executor and a scripted helmsman: 8/8 and 64/64 on target. |
 | [2](findings/C5.md#c5-2) | scored, 2/6 held | Learned helmsman: 17/24 stable, 1/24 on target. It parks high, because k10 barely separates the band from a 20 km miss. |
-| [3](findings/C5.md#c5-3) | scored, 1/4 scorable held (#66); 4/6 (600 epochs) | Δv-to-target reward, 5 seeds: 0/40 on target, 24/40 stable, against k10's 1/40 and 26/40; 600 epochs, 3 seeds: 0/24. Paying 8× more for the finishing burn didn't make the policy order it. |
+| [3](findings/C5.md#c5-3) | scored, 1/4 scorable held (#66); 4/6 (600 epochs) | Δv-to-target reward, 5 seeds: 0/40 on target, 24/40 stable, against k10's 1/40 and 26/40; 600 epochs, 3 seeds: 0/24. Paying up to 8× more for the finishing burn didn't make the policy order it; it stops just below "done". |
 
 ## Lessons
 | lesson | from | one line |
