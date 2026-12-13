@@ -62,6 +62,8 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-13 | learned helmsman, **Δv-to-target reward** (#66) | [C5 · 3](findings/C5.md#c5-3) | 5 | 24/40 | 0/40 | 1/4 scorable |
 | 2026-12-13 | its k10 control, seeds 1–5 (1–3 are link 2's) | [C5 · 3](findings/C5.md#c5-3) | 5 | 26/40 | 1/40 | (above) |
 | 2026-12-13 | Δv-to-target reward, 600 epochs | [C5 · 3](findings/C5.md#c5-3) | 3 | 14/24 | 0/24 | 4/6 |
+| 2026-12-13 | Δv-to-target reward, **squared Δv encoding** (#76) | [C5 · 4](findings/C5.md#c5-4) | 5 | 37/40 | **22/40** (6, 4, 6, 3, 3) | 6/6 |
+| 2026-12-13 | k10, squared Δv encoding | [C5 · 4](findings/C5.md#c5-4) | 5 | 40/40 | 14/40 (6, 0, 2, 3, 3) | (above) |
 
 The rows above C1 link 9 flew the vehicle before the physics freeze: it dropped its tanks, had
 no nose cones, and measured its attitude from local vertical. They are comparable with each
@@ -114,17 +116,16 @@ L5–L8; the other lessons sit in the chains they came from.
 **C5. Can a layered agent fly the manoeuvre that one per-second policy did not?** (#59)
 [Full log](findings/C5.md).
 - **Status: active.**
-- **Believed now:** with ~3 decisions per episode, C1's reach problem is gone. The learned
-  helmsman flies stable orbits but stops one burn short (links 2 and 3). Paying up to 8×
-  more for that burn, with the Δv-to-target reward, did not make it order the burn (link 3),
-  so the reward's precision is not the whole story. Hypothesis: the finishing burn is a narrow
-  target next to "done", which σ 0.05 samples too rarely; the action encoding can refute it,
-  the plain σ anneal cannot.
-- **Best:** k10, 17/24 stable and 1/24 on target on seeds 1–3 (link 2); 26/40 and 1/40 on
-  seeds 1–5 (link 3).
-- **Next:** for the owner (link 3): the action encoding, a σ schedule, the observation, and
-  whether to keep `dv`;
-  then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
+- **Believed now:** with a few decisions per episode, C1's reach problem is gone. Under the
+  linear Δv encoding the learned helmsman stopped one burn short (links 2 and 3): the
+  finishing burn sat next to "done", where σ 0.05 sampled it too rarely. Giving small orders
+  more of `u1`'s range (squared) fixed that: 22/40 on target with `dv` (link 4). The policy now
+  uses every decision it has, and its misses are 4–14 m/s from the band. Gate 0a is not met
+  (6, 4, 6 of 8 on seeds 1–3).
+- **Best:** `dv` reward, squared encoding: 37/40 stable and 22/40 on target on seeds 1–5
+  (link 4).
+- **Next:** the decision cap, 5 → 10 (#77, the owner's choice); then the σ schedule; squared
+  becomes the default. Then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
@@ -173,6 +174,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [1](findings/C5.md#c5-1) | observed | The exact executor and a scripted helmsman: 8/8 and 64/64 on target. |
 | [2](findings/C5.md#c5-2) | scored, 2/6 held | Learned helmsman: 17/24 stable, 1/24 on target. It parks high, because k10 barely separates the band from a 20 km miss. |
 | [3](findings/C5.md#c5-3) | scored, 1/4 scorable held (#66); 4/6 (600 epochs) | Δv-to-target reward, 5 seeds: 0/40 on target, 24/40 stable, against k10's 1/40 and 26/40; 600 epochs, 3 seeds: 0/24. Paying up to 8× more for the finishing burn didn't make the policy order it; it stops just below "done". |
+| [4](findings/C5.md#c5-4) | scored, 6/6 held | Squared Δv encoding: `dv` 22/40 on target and 37/40 stable (from 0/40, 24/40), k10 14/40 and 40/40. The helmsman now uses all 5 decisions; misses are 4–14 m/s from the band. Gate 0a not met. |
 
 ## Lessons
 | lesson | from | one line |
