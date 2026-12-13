@@ -18,10 +18,16 @@ from tests.helpers import TARGET_ALT
 HARDEST = 1.0e6
 
 
-def episode(seed=0, dv_encoding="linear", **start):
+def episode(seed=0, dv_encoding="linear", decisions_max=DECISIONS_MAX, **start):
     start = start or {"start_alt_m": TARGET_ALT, "start_other_apsis_alt_m": 0.0}
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed, **start)
-    return HelmsmanEpisode.from_environment(env, dv_encoding=dv_encoding)
+    return HelmsmanEpisode.from_environment(env, dv_encoding=dv_encoding, decisions_max=decisions_max)
+
+
+def just_ahead(obs) -> float:
+    """u0 a little past the vehicle's true anomaly, read from the observation: the order
+    starts after a short coast rather than up to an orbit later."""
+    return (math.atan2(obs[7], obs[8]) / (2.0 * math.pi) + 0.005) % 1.0
 
 
 def alt_km(r):
@@ -88,6 +94,41 @@ class TestDeltaVEncoding(unittest.TestCase):
         from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
         self.assertEqual(HelmsmanConfig().dv_encoding, "linear")
         self.assertEqual(new_episode("grazing", 0, dv_encoding="squared").dv_encoding, "squared")
+
+
+class TestDecisionCap(unittest.TestCase):
+    """The decision cap is a config value (C5, the decision-cap arm); its default stays 5."""
+
+    def test_default_is_five(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
+        self.assertEqual(DECISIONS_MAX, 5)
+        self.assertEqual(HelmsmanConfig().decisions_max, DECISIONS_MAX)
+        self.assertEqual(new_episode("grazing", 0).decisions_max, DECISIONS_MAX)
+
+    def test_trainer_passes_the_cap_on(self):
+        from ksp_sim.rl.train_helmsman import new_episode
+        self.assertEqual(new_episode("grazing", 0, decisions_max=10).decisions_max, 10)
+
+    def test_cap_must_be_a_whole_number_of_at_least_one(self):
+        for bad in (0, -1, 2.5):
+            with self.assertRaises(ValueError):
+                episode(decisions_max=bad)
+
+    def test_an_episode_ends_at_its_cap(self):
+        for cap in (1, 5, 10):
+            ep, n = episode(decisions_max=cap), 0
+            while not ep.done:  # 0.1 m/s prograde just ahead: never "done", seconds apart
+                ep.step([just_ahead(ep.observe()), DV_DEADZONE + 0.001, 0.5])
+                n += 1
+            self.assertEqual(n, cap)
+            self.assertLess(ep.t, ep.episode_s)
+            self.assertEqual(len(ep.burns), cap)
+
+    def test_observation_counts_down_from_the_cap(self):
+        ep = episode(decisions_max=10)
+        self.assertEqual(ep.observe()[-1], 1.0)
+        ep.step([just_ahead(ep.observe()), DV_DEADZONE + 0.001, 0.5])
+        self.assertAlmostEqual(ep.observe()[-1], 0.9)
 
 
 class TestExecutor(unittest.TestCase):
@@ -275,6 +316,16 @@ class TestTraining(unittest.TestCase):
             ordered[enc] = r["fixed_grazing"]["per_episode"][0]["burns"][0]["ordered_mps"]
         self.assertAlmostEqual(ordered["squared"], 20.0, places=1)
         self.assertAlmostEqual(ordered["linear"], 1000.0 * (u1 - DV_DEADZONE) / (1.0 - DV_DEADZONE), places=1)
+
+    def test_evaluation_flies_the_trained_cap(self):
+        """A policy trained with 10 decisions must be judged with 10, not the default 5."""
+        from ksp_sim.rl import train_helmsman as th
+
+        def policy(obs, training=False):  # never "done": 0.1 m/s prograde just ahead, every decision
+            return np.array([[just_ahead(np.asarray(obs)[0]), DV_DEADZONE + 0.001, 0.5]]), np.zeros((1, 1))
+        n = {cap: th.evaluate(policy, episodes=1, decisions_max=cap)["fixed_grazing"]["per_episode"][0]["decisions"]
+             for cap in (5, 10)}
+        self.assertEqual(n, {5: 5, 10: 10})
 
 
 if __name__ == "__main__":
