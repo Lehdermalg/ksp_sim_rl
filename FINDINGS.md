@@ -121,7 +121,7 @@ L5–L8; the other lessons sit in the chains they came from.
   linear Δv encoding the learned helmsman stopped one burn short (links 2 and 3): the
   finishing burn sat next to "done", where σ 0.05 sampled it too rarely. Giving small orders
   more of `u1`'s range (squared) fixed that: 22/40 on target with `dv` (link 4). The policy then
-  used every decision it had; 10 instead of 5 gave 28/40 (link 5). Its misses now come from
+  stopped ordering "done" at all and ran to the cap; 10 instead of 5 gave 28/40 (link 5). Its misses now come from
   the 4000 s window it cannot see, small trims that fall short, and one start (424249) that
   no run reaches. Gate 0a is not met (3, 5, 6 of 8 on seeds 1–3).
 - **Best:** `dv` reward, squared encoding, 10 decisions: 38/40 stable and 28/40 on target on
@@ -177,7 +177,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [1](findings/C5.md#c5-1) | observed | The exact executor and a scripted helmsman: 8/8 and 64/64 on target. |
 | [2](findings/C5.md#c5-2) | scored, 2/6 held | Learned helmsman: 17/24 stable, 1/24 on target. It parks high, because k10 barely separates the band from a 20 km miss. |
 | [3](findings/C5.md#c5-3) | scored, 1/4 scorable held (#66); 4/6 (600 epochs) | Δv-to-target reward, 5 seeds: 0/40 on target, 24/40 stable, against k10's 1/40 and 26/40; 600 epochs, 3 seeds: 0/24. Paying up to 8× more for the finishing burn didn't make the policy order it; it stops just below "done". |
-| [4](findings/C5.md#c5-4) | scored, 6/6 held | Squared Δv encoding: `dv` 22/40 on target and 37/40 stable (from 0/40, 24/40), k10 14/40 and 40/40. The helmsman now uses all 5 decisions; misses are 4–14 m/s from the band. Gate 0a not met. |
+| [4](findings/C5.md#c5-4) | scored, 6/6 held | Squared Δv encoding: `dv` 22/40 on target and 37/40 stable (from 0/40, 24/40), k10 14/40 and 40/40. The helmsman never orders "done" now; k10 often reaches the band and burns out of it. Gate 0a not met. |
 | [5](findings/C5.md#c5-5) | scored, 6/6 held | 10 decisions instead of 5: 28/40 on target, 38/40 stable (per seed −3 … +4). Seed 1 runs out of the 4000 s window; start 424249 fails in every run. Gate 0a not met (3, 5, 6 of 8). |
 
 ## Lessons
