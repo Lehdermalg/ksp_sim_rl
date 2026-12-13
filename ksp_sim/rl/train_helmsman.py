@@ -26,7 +26,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import ACTION_DIM, OBS_DIM, REWARDS, HelmsmanEpisode, decode, dv_to_target_mps
+from ksp_sim.helmsman import ACTION_DIM, DV_ENCODINGS, OBS_DIM, REWARDS, HelmsmanEpisode, dv_to_target_mps
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
 
@@ -42,6 +42,7 @@ METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_d
 class HelmsmanConfig:
     start: str = "hardest"         # "hardest" (Gate 0a's start distribution) | "grazing"
     reward: str = "k10"            # "k10" (C5 link 2) | "dv": delta-v to target (#40)
+    dv_encoding: str = "linear"    # u1 -> delta-v: "linear" (links 2-3) | "squared" (#75 review)
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -71,10 +72,10 @@ def start_kwargs(start: str) -> dict:
     raise ValueError(f"start must be 'hardest' or 'grazing', not {start!r}")
 
 
-def new_episode(start: str, seed: int, reward: str = "k10") -> HelmsmanEpisode:
+def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear") -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
-    return HelmsmanEpisode.from_environment(env, reward=reward)
+    return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding)
 
 
 def policy_forward(model, obs):
@@ -86,7 +87,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes = [], [], [], []
     for k in range(config.episodes_per_epoch):
-        ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward)
+        ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward,
+                         dv_encoding=config.dv_encoding)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -204,14 +206,15 @@ def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
                       for t, o, d in ep.burns]}
 
 
-def evaluate(model, episodes: int = 8) -> dict:
+def evaluate(model, episodes: int = 8, dv_encoding: str = "linear") -> dict:
     """Fixed grazing start (1 episode: deterministic) and Gate 0a's evaluation: the hardest start
-    distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s."""
+    distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s.
+    `dv_encoding` must be the one the policy trained with (its config's)."""
     out = {}
     for name, start, n in (("fixed_grazing", "grazing", 1), ("hardest", "hardest", episodes)):
         eps = []
         for k in range(n):
-            ep = new_episode(start, EVAL_SEED + k)
+            ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding)
             vf = ep.ship.norm_velocity_mps / ep.planet.orbital_velocity_mps(ep.ship.current_alt_m)
             eps.append(episode_summary(fly_deterministic(model, ep), vf))
         dv = [e["dv_spent_mps"] for e in eps]
@@ -239,6 +242,8 @@ def main(argv=None) -> int:
     p.add_argument("--run-dir", required=True)
     p.add_argument("--start", choices=("hardest", "grazing"))
     p.add_argument("--reward", choices=REWARDS, help="terminal reward: k10 (C5 link 2) or dv (#40)")
+    p.add_argument("--dv-encoding", choices=DV_ENCODINGS,
+                   help="u1 -> delta-v above the dead zone: linear (links 2-3) or squared (#75 review)")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)
@@ -263,7 +268,7 @@ def main(argv=None) -> int:
         model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
                                      action_dim=ACTION_DIM)
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
-    result = evaluate(model)
+    result = evaluate(model, dv_encoding=config.dv_encoding)
     _replace_json(result, os.path.join(args.run_dir, "eval-helmsman.json"))
     print_evaluation(result)
     return 0
