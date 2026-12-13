@@ -10,17 +10,18 @@ import numpy as np
 import pytest
 
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (CRASH_REWARD, DECISIONS_MAX, DV_DEADZONE, DV_MAX_MPS, Burn, HelmsmanEpisode,
-                              decode, dv_to_target_mps, encode, fly, scripted_order, true_anomaly)
+from ksp_sim.helmsman import (CRASH_REWARD, DECISIONS_MAX, DV_DEADZONE, DV_ENCODINGS, DV_MAX_MPS, Burn,
+                              HelmsmanEpisode, decode, dv_to_target_mps, encode, fly, scripted_order,
+                              true_anomaly)
 from tests.helpers import TARGET_ALT
 
 HARDEST = 1.0e6
 
 
-def episode(seed=0, **start):
+def episode(seed=0, dv_encoding="linear", **start):
     start = start or {"start_alt_m": TARGET_ALT, "start_other_apsis_alt_m": 0.0}
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed, **start)
-    return HelmsmanEpisode.from_environment(env)
+    return HelmsmanEpisode.from_environment(env, dv_encoding=dv_encoding)
 
 
 def alt_km(r):
@@ -44,6 +45,49 @@ class TestActions(unittest.TestCase):
         b = decode([0.5, 0.5, 0.5])
         self.assertAlmostEqual(b.true_anomaly_rad, math.pi)
         self.assertAlmostEqual(b.angle_rad, 0.0)
+
+
+class TestDeltaVEncoding(unittest.TestCase):
+    """u1 -> delta-v (#75 review): "squared" gives small orders more of u1's range."""
+
+    def test_linear_is_the_default_and_unchanged(self):
+        for u1 in (0.0, DV_DEADZONE, 0.118, 0.5, 0.9, 1.0):
+            u = [0.25, u1, 0.6]
+            self.assertEqual(decode(u).dv_mps, decode(u, "linear").dv_mps)
+        self.assertAlmostEqual(decode([0.5, 0.55, 0.5]).dv_mps, 500.0)
+        self.assertEqual(episode().dv_encoding, "linear")
+
+    def test_squared_round_trip(self):
+        for burn in (Burn(math.pi, 20.0, 0.0), Burn(0.3, 412.5, math.pi), Burn(5.0, 1.0, -0.7)):
+            back = decode(encode(burn, "squared"), "squared")
+            self.assertAlmostEqual(back.dv_mps, burn.dv_mps, places=9)
+
+    def test_squared_spreads_small_orders(self):
+        u1_20 = DV_DEADZONE + (1.0 - DV_DEADZONE) * math.sqrt(20.0 / DV_MAX_MPS)
+        self.assertAlmostEqual(u1_20, 0.227, places=3)
+        self.assertAlmostEqual(decode([0.5, u1_20, 0.5], "squared").dv_mps, 20.0)
+        self.assertEqual(decode([0.5, DV_DEADZONE, 0.5], "squared").dv_mps, 0.0)  # still "done"
+        self.assertAlmostEqual(decode([0.5, 1.0, 0.5], "squared").dv_mps, DV_MAX_MPS)
+        self.assertLess(decode([0.5, 0.5, 0.5], "squared").dv_mps, decode([0.5, 0.5, 0.5]).dv_mps)
+
+    def test_unknown_encoding_is_refused(self):
+        with self.assertRaises(ValueError):
+            episode(dv_encoding="cubic")
+        self.assertEqual(DV_ENCODINGS, ("linear", "squared"))
+
+    def test_the_scripted_helmsman_flies_the_same_under_both(self):
+        """It encodes with the episode's encoding, so its orders and the bar are unchanged."""
+        for seed, start in ((0, {}), (424242, {"progress_signal": HARDEST}), (424249, {"progress_signal": HARDEST})):
+            lin = fly(episode(seed=seed, **start), scripted_order)
+            sq = fly(episode(seed=seed, dv_encoding="squared", **start), scripted_order)
+            self.assertEqual(sq.outcome, lin.outcome)
+            self.assertEqual(len(sq.burns), len(lin.burns))
+            self.assertAlmostEqual(sq.ship.dv_spent_mps, lin.ship.dv_spent_mps, places=6)
+
+    def test_trainer_passes_the_encoding_on(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
+        self.assertEqual(HelmsmanConfig().dv_encoding, "linear")
+        self.assertEqual(new_episode("grazing", 0, dv_encoding="squared").dv_encoding, "squared")
 
 
 class TestExecutor(unittest.TestCase):
@@ -217,6 +261,20 @@ class TestTraining(unittest.TestCase):
             self.assertEqual(result["hardest"]["episodes"], 8)
             self.assertEqual(result["fixed_grazing"]["episodes"], 1)
             self.assertTrue(os.path.exists(os.path.join(run_dir, "latest.weights.h5")))
+
+    def test_evaluation_decodes_with_the_trained_encoding(self):
+        """A squared-encoding policy must be judged through the squared map, not the linear one."""
+        from ksp_sim.rl import train_helmsman as th
+        u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * math.sqrt(20.0 / DV_MAX_MPS)
+
+        def constant_policy(obs, training=False):  # burn 20 m/s prograde at apoapsis (squared)
+            return np.array([[0.5, u1, 0.5]]), np.zeros((1, 1))
+        ordered = {}
+        for enc in ("linear", "squared"):
+            r = th.evaluate(constant_policy, episodes=1, dv_encoding=enc)
+            ordered[enc] = r["fixed_grazing"]["per_episode"][0]["burns"][0]["ordered_mps"]
+        self.assertAlmostEqual(ordered["squared"], 20.0, places=1)
+        self.assertAlmostEqual(ordered["linear"], 1000.0 * (u1 - DV_DEADZONE) / (1.0 - DV_DEADZONE), places=1)
 
 
 if __name__ == "__main__":
