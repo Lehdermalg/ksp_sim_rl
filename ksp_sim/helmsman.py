@@ -79,7 +79,13 @@ class Burn:
     angle_rad: float
 
 
+def _check_encoding(dv_encoding: str) -> None:
+    if dv_encoding not in DV_ENCODINGS:
+        raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
+
+
 def decode(action, dv_encoding: str = "linear") -> Burn:
+    _check_encoding(dv_encoding)
     u = np.clip(np.asarray(action, dtype=float).reshape(-1), 0.0, 1.0)
     if u[1] <= DV_DEADZONE:
         dv = 0.0
@@ -92,11 +98,14 @@ def decode(action, dv_encoding: str = "linear") -> Burn:
 
 def encode(burn: Burn, dv_encoding: str = "linear") -> np.ndarray:
     """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done"."""
+    _check_encoding(dv_encoding)
     u0 = (burn.true_anomaly_rad % (2.0 * math.pi)) / (2.0 * math.pi)
-    x = burn.dv_mps / DV_MAX_MPS
-    if dv_encoding == "squared":
-        x = math.sqrt(max(x, 0.0))
-    u1 = 0.0 if burn.dv_mps <= 0.0 else DV_DEADZONE + (1.0 - DV_DEADZONE) * x
+    if burn.dv_mps <= 0.0:
+        u1 = 0.0
+    elif dv_encoding == "squared":
+        u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * math.sqrt(burn.dv_mps / DV_MAX_MPS)
+    else:  # grouped as before the squared encoding, so linear stays bit-identical
+        u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * burn.dv_mps / DV_MAX_MPS
     u2 = 0.5 + (((burn.angle_rad + math.pi) % (2.0 * math.pi)) - math.pi) / (2.0 * math.pi)
     return np.clip(np.array([u0, u1, u2], dtype=float), 0.0, 1.0)
 
@@ -142,8 +151,7 @@ class HelmsmanEpisode:
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear"):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
-        if dv_encoding not in DV_ENCODINGS:
-            raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
+        _check_encoding(dv_encoding)
         self.ship, self.planet = ship, planet
         self.target_alt_m = target_alt_m
         self.reward_mode = reward

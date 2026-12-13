@@ -57,6 +57,20 @@ class TestDeltaVEncoding(unittest.TestCase):
         self.assertAlmostEqual(decode([0.5, 0.55, 0.5]).dv_mps, 500.0)
         self.assertEqual(episode().dv_encoding, "linear")
 
+    def test_linear_encode_is_mains_arithmetic(self):
+        """Bit for bit: linear `encode` groups its arithmetic as main's did (#76 review, point 1)."""
+        rng = np.random.default_rng(76)
+        for dv in rng.uniform(0.0, DV_MAX_MPS, 2000):
+            u1 = encode(Burn(0.0, float(dv), 0.0))[1]
+            self.assertEqual(u1, min(1.0, DV_DEADZONE + (1.0 - DV_DEADZONE) * float(dv) / DV_MAX_MPS))
+
+    def test_unknown_encoding_is_refused_by_decode_and_encode(self):
+        """A typo must not quietly fly the linear map (#76 review, point 2)."""
+        with self.assertRaises(ValueError):
+            decode([0.5, 0.5, 0.5], "sqaured")
+        with self.assertRaises(ValueError):
+            encode(Burn(0.0, 20.0, 0.0), "sqaured")
+
     def test_squared_round_trip(self):
         for burn in (Burn(math.pi, 20.0, 0.0), Burn(0.3, 412.5, math.pi), Burn(5.0, 1.0, -0.7)):
             back = decode(encode(burn, "squared"), "squared")
