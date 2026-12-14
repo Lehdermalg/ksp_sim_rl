@@ -134,13 +134,15 @@ L5–L8; the other lessons sit in the chains they came from.
   stop follows the Δv still needed, so it stops at a 68–70 km periapsis as readily as at a
   stable near miss, though the reward halves the decaying orbit: 10/40 end decaying (link 5:
   2), and on target falls to 23/40 (link 6). Gate 0a is not met (3, 5, 6 of 8 on seeds 1–3 in
-  link 5).
+  link 5). Links 1–6 coast on Verlet steps; flown with the exact two-body coast instead, link
+  5's policies give the same 28/40, all 40 outcomes agreeing (link 7).
 - **Best,** by the pooled count: `dv` reward, squared encoding, 10 decisions: 38/40 stable and
   28/40 on target on seeds 1–5 (link 5). On seeds 1–3, the gate's, cap 5 does better: 16/24
   against 14/24 (link 4).
 - **Next:** squared and cap 10 become the defaults; "done" as its own output stays off (link
-  6). Then the σ schedule, or a clock in the observation (for the owner). Then a pilot that
-  turns, flying the helmsman's orders (Gate 0p, #63).
+  6). Then the σ schedule, or a clock in the observation (for the owner), trained with
+  either coast, the exact one about twice as fast (link 7). Then a pilot that turns, flying the
+  helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
@@ -192,6 +194,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [4](findings/C5.md#c5-4) | scored, 6/6 held | Squared Δv encoding: `dv` 22/40 on target and 37/40 stable (from 0/40, 24/40), k10 14/40 and 40/40. The helmsman never orders "done" now; k10 often reaches the band and burns out of it. Gate 0a not met. |
 | [5](findings/C5.md#c5-5) | scored, 6/6 held | 10 decisions instead of 5: 28/40 on target, 38/40 stable (per seed −3 … +4). Seed 1 runs out of the 4000 s window; start 424249 fails in every run. Gate 0a not met (3, 5, 6 of 8). |
 | [6](findings/C5.md#c5-6) | scored, 5/9 held | "Done" as its own output: the policy stops again (32/40 episodes), but short of the band: 23/40 on target, 30/40 stable, 5 gained and 10 lost against link 5. 10/40 end decaying (link 5: 2), 7 of them stops at a 68–70 km periapsis, which the reward halves but the stop, following Δv still needed, doesn't separate. The flag stays off. Gate 0a not met (5, 2, 4 of 8). |
+| [7](findings/C5.md#c5-7) | scored, 3/3 held | Link 5's policies flown with the exact two-body coast (`--coast kepler`) instead of Verlet steps: the same 28/40 on target (3, 5, 6, 7, 7), all 40 outcomes agree, apsides at most 1.01 km apart. No training. The coast is named as a config from here on. |
 
 ## Lessons
 | lesson | from | one line |
