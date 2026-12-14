@@ -265,6 +265,66 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **KSP2:** not planned. Its development has stalled, and its RPC port
   ([krpc2](https://github.com/krpc/krpc2)) is archived, with nobody actively developing it. KSA (Side stage K) is the successor target instead.
 
+## Estimates, scored at each gate
+Estimates are predictions, so they follow CLAUDE.md's "predict, then run": written before the
+work, scored when a gate is met, and never edited afterwards. Over time, the scored rows say
+how fast the project really moves, and whether it speeds up or slows down.
+
+**The unit is the active day:** a calendar day (UTC) with at least one merge into `main`. It
+counts days, not hours: an evening with one merge is a day. That makes it coarse, but anyone
+can count it from git, the same way every time.
+- **Stage 0's gates** count every active day, except days whose only merges come from a
+  parallel stage's branches (`stage-1/` … `stage-4/`, `k0/`, `k1/`, `b3/` … `b6/`).
+- **A parallel stage** counts the days with a merge from its own branches.
+
+Stage 0's days since a date, here 2026-12-14:
+```sh
+TZ=UTC git log origin/main --merges --first-parent --since="2026-12-14 00:00 +0000" \
+    --date=short-local --format='%cd %s' \
+  | grep -vE 'from [^/ ]+/(stage-[1-4]|k[01]|b[3-6])/' | cut -d' ' -f1 | sort -u | wc -l
+```
+For a parallel stage, keep its own prefix with `grep -E` instead.
+
+**The pace the first estimates rest on:**
+- 2026-12-08 to 2026-12-13: 6 active days, 39 merged PRs.
+- In those days, the vehicle was fixed and the physics frozen (C2), and the flat agent was tried
+  over 12 links and paused (C1).
+- The layered agent went from its first learned helmsman, 1/24 on target (C5 link 2,
+  2026-12-12), to 28/40 (link 5, 2026-12-13).
+
+Later stages have more unknowns, so their estimates are discounted further from that pace, and
+their confidence is lower.
+
+**Written 2026-12-14** by the cloud Claude session, accepted by the owner; at `main` = `afbeab6`.
+
+| gate | estimate, active days | counted from | cumulative from 2026-12-14 | confidence | what decides it | scored |
+|---|---|---|---|---|---|---|
+| Gate 0a | 2–5 | 2026-12-14 | 2–5 | moderate | Seeds 1–3 need +3, +1, +0 episodes on target (C5 link 5): 2–4 more arms. The seed-to-seed spread (±4 of 40) is as large as the gains. | |
+| Gate 0p | 3–7 | Gate 0a's tag | 5–12 | moderate | A scripted pilot that turns is engineering. The risk: the helmsman relies on the exact executor and needs retraining. | |
+| Gate 0b | 5–15 | Gate 0p's tag | 10–27 | low | The atmosphere and the long horizon broke C1. The layered agent is untested on the ascent. | |
+| Gate 1 | 5–15 | its first `stage-1/` merge | parallel | low | KSP runs in real time on the owner's machine, so this stage costs the owner's hands-on time more than agent time. | |
+| Gate K | 3–10 | Gate 1's tag | parallel | very low | How mature KSA's modding is by then. The K0 survey alone: 1–2. | |
+| Gate B (B3–B6) | 20–50 | its first `b3/` … `b6/` merge | parallel | low | Each skill repeats Stage 0's path at a smaller scale; landing and docking are the hard ones. B1 and B2 are Stage 0's work. | |
+| Gate 2 | 15–30 | Gate 0b's or Gate 1's tag, whichever is later | ~30–70 | low | A rocket built from a description, guidance robust across designs, and ≥ 3 designs flown in KSP. | |
+| Gate 3 | 20–60 | Gate 2's tag | | very low | Research risk. It may end in a finding that Stage 2's controller is enough; that still scores the gate. | |
+| Gate 4 | 30–90 | Gate 3's tag | ~100–250 in all | a guess | Open-ended. | |
+
+**Scoring:**
+- The PR that tags a gate fills in its `scored` cell: the count of active days, the command's
+  date range, and **held** (inside the range) or **refuted** (outside), with the main reason
+  in one line.
+- The PR also adds the ratio of actual to the range's midpoint to the slope line below. Above 1
+  is slower than estimated.
+- **Re-estimates never overwrite a row.** A new estimate is a dated line under the table, with
+  its reason. The old row stays, like a refuted link in `FINDINGS.md`.
+- **If two gates in a row score outside their range in the same direction,** re-estimate every
+  gate not yet met, using the measured ratio.
+
+**Slope** (actual / midpoint, per scored gate): none scored yet.
+
+**In calendar terms**, at two active days a week, Stage 0 is roughly 1–3 months, and the whole
+roadmap a year or more.
+
 ## Open questions
 - **Stage 1 tooling:** kRPC directly, or kRPC with MechJeb (KRPC.MechJeb) as a reference autopilot?
 - **Where does control live?** Can an external controller close an attitude loop over kRPC, or
@@ -274,6 +334,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-14: estimates, in active days per gate, are written as predictions and scored at
+  each gate (*Estimates, scored at each gate*).
 - 2026-12-12: Gate 0p compares total Δv spent per episode (`dv_spent_mps`) from the same
   starts with the exact executor's reference, reports decisions, and is evaluated on the
   scripted helmsman's orders (#63 review).
