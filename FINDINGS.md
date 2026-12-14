@@ -69,6 +69,7 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-14 | Δv-to-target, squared, 10 decisions, **trained on the exact coast** (`--coast kepler`), link 5's control | [C5 · 8](findings/C5.md#c5-8) | `94028ad` | 5 | 35/40 | 26/40 (4, 7, 3, 7, 5) | 4/5 |
 | 2026-12-14 | the same, **seeds 6–8** (option (b)), trained on `kepler` | [C5 · 9](findings/C5.md#c5-9) | `94028ad` | 3 | 18/24 | 12/24 (6, 5, 1) | 3/5 |
 | 2026-12-14 | its `verlet` twin: link 5's setup, seeds 6–8 | [C5 · 9](findings/C5.md#c5-9) | `94028ad` | 3 | 17/24 | 14/24 (7, 5, 2) | (above) |
+| 2026-12-14 | Δv-to-target, squared, 10 decisions, `kepler`, **σ annealed 0.05 → 0.01** (#93); Gate 0a's bar met on seeds 1–3 | [C5 · 10](findings/C5.md#c5-10) | `e85b7d4` | 8 | 62/64 | **52/64** (7, 6, 7, 6, 7, 7, 6, 6) | 5/8 |
 
 The commit is the one the arm trained on, as its link states.
 
@@ -144,17 +145,21 @@ L5–L8; the other lessons sit in the chains they came from.
   under Verlet (link 8). Seeds 6–8 on both coasts find no coast effect: over 8 seeds, 38/64
   on target trained on the exact coast against 42/64 on Verlet, 53/64 stable against 55/64,
   both within 1 SE. The weak seed (seed 3 on one coast, seed 8 on both) moves with the
-  training run, not with the coast (link 9).
-- **Best,** by the pooled count: `dv` reward, squared encoding, 10 decisions: 38/40 stable and
-  28/40 on target on seeds 1–5 (link 5). On seeds 1–3, the gate's, cap 5 does better: 16/24
-  against 14/24 (link 4).
-- **Next:** squared and cap 10 become the defaults; "done" as its own output stays off (link
-  6). The next arm is the σ schedule, a linear anneal from 0.05 to 0.01 (the owner,
-  2026-12-14; #93), against link 8 on seeds 1–8 (link 9); if its result isn't meaningful, a
-  target-altitude scan. The clock in the observation (#91) is parked. Arms train with
-  `--coast kepler`, each cross-checked with Verlet, one audit seed per arm also trained with
-  Verlet, and a full Verlet re-run if they disagree (the owner, 2026-12-14; C5, Open). Then a
-  pilot that turns, flying the helmsman's orders (Gate 0p, #63).
+  training run, not with the coast (link 9). Annealing σ from 0.05 to 0.01 over training
+  gives 52/64 on target and 62/64 stable on 8 seeds, 6–7 per seed, and the 70 km decays nearly
+  vanish (2 against 11). By the rule fixed beforehand that is inconclusive (+14 against a
+  threshold of 16.4, near the 56/64 ceiling that start 424249 sets), but it meets Gate 0a's bar
+  on seeds 1–3 (7, 6, 7 of 8), under both coasts (link 10).
+- **Best,** by the pooled count: link 8's setup with σ annealed from 0.05 to 0.01, trained on
+  the exact coast: 52/64 on target and 62/64 stable on seeds 1–8, 7, 6, 7 on the gate's seeds
+  1–3 (link 10).
+- **Next:** for the owner (C5, Open, after link 10): the σ arm reads inconclusive by its rule,
+  so more seeds (with T's formula for n seeds fixed first) or the target-altitude scan; and
+  whether to tag `gate-0a` at `e85b7d4`. Start 424249 is still never on target. The clock in
+  the observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked
+  with Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if
+  they disagree (the owner, 2026-12-14; C5, Open). Then a pilot that turns, flying the
+  helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
@@ -209,6 +214,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [7](findings/C5.md#c5-7) | scored, 3/3 held | Link 5's policies flown with the exact two-body coast (`--coast kepler`) instead of Verlet steps: the same 28/40 on target (3, 5, 6, 7, 7), all 40 outcomes agree, apsides at most 1.01 km apart. No training. The coast is named as a config from here on. |
 | [8](findings/C5.md#c5-8) | scored, 4/5 held | Link 5's setup trained on the exact coast, 5 seeds: 26/40 on target (4, 7, 3, 7, 5) and 35/40 stable, against 28 and 38; P2 (≥ 36 stable) refuted. All 5 misses below stable decay at a 66.8–68.6 km periapsis, 4 of them in seed 3. The Verlet cross-check agrees in 40/40. 13/40 end on "done" (link 5: 1/40). About 20.5 minutes per seed, against ~65. Gate 0a not met (4, 7, 3 of 8). Whether it stands as the control is the owner's call. |
 | [9](findings/C5.md#c5-9) | scored, 3/5 held | Option (b): link 8's setup on seeds 6–8, trained on each coast. Over 8 seeds, the exact coast gives 38/64 on target and 53/64 stable, Verlet 42/64 and 55/64: −0.50 and −0.25 per seed, within 1 SE, so reseeding. Link 8 stands as the control on seeds 1–8 (on-target sd 2.05). P2 and P3 (stable ≥ 20/24) refuted on both coasts, mostly seed 8 (stable 4 and 3 of 8). 1 of 24 outcomes differs under Verlet. Seeds 6–8 don't bear on Gate 0a. |
+| [10](findings/C5.md#c5-10) | scored, 5/8 held | σ annealed from 0.05 to 0.01, trained on the exact coast, 8 seeds: 52/64 on target (6–7 per seed) and 62/64 stable, against link 9's 38/64 and 53/64; 2 decays against 11. By the rule fixed before the runs, Δ = +14 is inconclusive (T = 16.4); the rule sat near the ceiling, since start 424249 is never on target. Gate 0a's bar is met on seeds 1–3 (7, 6, 7 of 8) under both coasts, all 8 seeds ≥ 6/8; learned helmsman over the exact executor, no pilot. The Verlet cross-check agrees in 64/64. Tagging is the integrator's call. |
 
 ## Lessons
 | lesson | from | one line |
