@@ -274,14 +274,14 @@ how fast the project really moves, and whether it speeds up or slows down.
 counts days, not hours: an evening with one merge is a day. That makes it coarse, but anyone
 can count it from git, the same way every time.
 - **Stage 0's gates** count every active day, except days whose only merges come from a
-  parallel stage's branches (`stage-1/` … `stage-4/`, `k0/`, `k1/`, `b3/` … `b6/`).
+  parallel stage's branches (`stage-1/` … `stage-4/`, `k0/`, `k1/`, `d0/` … `d2/`, `b3/` … `b6/`).
 - **A parallel stage** counts the days with a merge from its own branches.
 
 Stage 0's days since a date, here 2026-12-14:
 ```sh
 TZ=UTC git log origin/main --merges --first-parent --since="2026-12-14 00:00 +0000" \
     --date=short-local --format='%cd %s' \
-  | grep -vE 'from [^/ ]+/(stage-[1-4]|k[01]|b[3-6])/' | cut -d' ' -f1 | sort -u | wc -l
+  | grep -vE 'from [^/ ]+/(stage-[1-4]|k[01]|d[0-2]|b[3-6])/' | cut -d' ' -f1 | sort -u | wc -l
 ```
 For a parallel stage, keep its own prefix with `grep -E` instead.
 
@@ -304,6 +304,8 @@ their confidence is lower.
 | Gate 0b | 5–15 | Gate 0p's tag | 10–27 | low | The atmosphere and the long horizon broke C1. The layered agent is untested on the ascent. | |
 | Gate 1 | 5–15 | its first `stage-1/` merge | parallel | low | KSP runs in real time on the owner's machine, so this stage costs the owner's hands-on time more than agent time. | |
 | Gate K | 3–10 | Gate 1's tag | parallel | very low | How mature KSA's modding is by then. The K0 survey alone: 1–2. | |
+| D0 and D1, KSPDG (#81) | 3–8 | its first `d0/` merge | parallel | low | Installing KSPDG and timing it is small; a scripted relative-motion agent that beats KSPDG's examples is the work. Real-time KSP makes every evaluation slow. | |
+| Gate D, KSPDG | 10–25 after D1 | Gate 1's and B5's tags, whichever is later | parallel | very low | Whether a learned layer beats D1 at all; the 2026 challenge was won without one. | |
 | Gate B (B3–B6) | 20–50 | its first `b3/` … `b6/` merge | parallel | low | Each skill repeats Stage 0's path at a smaller scale; landing and docking are the hard ones. B1 and B2 are Stage 0's work. | |
 | Gate 2 | 15–30 | Gate 0b's or Gate 1's tag, whichever is later | ~30–70 | low | A rocket built from a description, guidance robust across designs, and ≥ 3 designs flown in KSP. | |
 | Gate 3 | 20–60 | Gate 2's tag | | very low | Research risk. It may end in a finding that Stage 2's controller is enough; that still scores the gate. | |
