@@ -17,7 +17,7 @@ file records where we are going and what we would need to see before taking the 
   `FINDINGS.md` chain that caused it. Dropped or reordered stages stay listed under *Changes*
   with the reason.
 - **Labels and branch names follow the stages:** `stage-N`, `bN` for Track B skills, `k0`/`k1`,
-  `process`. The issue list filters against this file, and a branch name says where its work
+  `d0`/`d1`/`d2`, `process`. The issue list filters against this file, and a branch name says where its work
   belongs (CLAUDE.md, Branches and merging).
 - **A met gate is a git tag** (`gate-0a`, …) on the commit it was measured on, so every gate
   can be reproduced.
@@ -230,6 +230,85 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
   - mods breaking between builds;
   - a different solar system, so everything named "Kerbin" must come from the body description.
 
+## Side stage D: KSPDG, a validator we don't control
+[KSPDG](https://github.com/mit-ll/spacegym-kspdg) (Kerbal Space Program Differential Games) is
+MIT Lincoln Laboratory's open-source (MIT licence) suite of orbital challenge problems, played in
+KSP1 through kRPC. It is the base of the annual AIAA SciTech "Capture the Satellite" challenge.
+- **Status, checked 2026-12-14 (time-sensitive, recheck before relying on it):**
+  - **Scenario groups:** pursuit-evasion (`pe1`), lady-bandit-guard (`lbg1`) and
+    sun-blocking (`sb1`). Some environments are private-source and need the full install,
+    with Julia.
+  - **Needs:**
+    - KSP1 1.12.5 with the Making History expansion; the owner has both (2026-12-14);
+    - the full kRPC (0.5.4 when checked);
+    - PhysicsRangeExtender.
+
+    Written on macOS; partly tested on Ubuntu.
+  - **Action:** a burn vector and a duration, `[x, y, z, seconds]`, in the body frame or one
+    of two orbital frames. That is close to a helmsman's order (#59), with KSPDG executing it.
+  - **Scoring:** `kspdg-evaluate` reports:
+    - closest approach;
+    - fuel used per agent;
+    - a distance-speed product;
+    - a weighted score.
+- **The competition record:**
+  - 2026: won by a team that "did not rely on an AI approach but used classical orbital
+    mechanics" ([Aerospace America](https://aerospaceamerica.aiaa.org/institute/gotcha-students-capture-malfunctioning-satellite-in-spacecraft-control-exercise/)).
+  - 2024: 2nd place went to an LLM agent, whose authors judge KSPDG unsuited to RL training
+    ([arXiv 2404.00413](https://arxiv.org/abs/2404.00413)): KSP runs in real time.
+
+**Why it is worth a side stage:**
+- **It is a validator we don't write.** Its scenarios, evaluator and score were fixed by
+  someone else, so it checks that our own gates are not shaped to what we already do well.
+- **It flies in real KSP, in 3-D,** against opponents, which `ksp_sim` does not model.
+- **It tests the layered agent at its most natural:** a captain choosing a strategy against an
+  opponent, and a helmsman ordering burns that KSPDG executes.
+- **The competition record supports this repository's order:** scripted first, learning only
+  where it pays.
+
+**Steps:**
+- **D0, now, small, on the owner's machine:**
+  - install KSPDG beside KSP, pinning its version and the kRPC version;
+  - run the "Hello KSPDG" pursuit example and `kspdg-evaluate` on one `pe1` scenario;
+  - record:
+    - the wall-clock time of an episode;
+    - the kRPC command loop's latency (Stage 1 measures the same loop first);
+    - whether the scenarios are coplanar, i.e. how far a 2-D model can go.
+
+  It needs nothing from Stage 0's learning work. Record the result as a finding.
+- **D1, a scripted agent:** classical relative-motion guidance for `pe1`, scored with
+  `kspdg-evaluate` against KSPDG's example agents. This is the bar, as the scripted helmsman is
+  for Gate 0a. By the 2026 result, it may be competitive by itself.
+- **D2, after Gate 1 and B5:** the layered agent.
+  - The captain picks a strategy for the opponent's behaviour.
+  - The helmsman orders burns through KSPDG's action.
+  - Training happens in `ksp_sim`, calibrated against KSPDG, because KSP's real time makes
+    episodes in KSPDG scarce.
+  - A learned layer is kept only where it beats D1.
+
+**Gate D:**
+- **Scenarios:** named before the runs, scored with `kspdg-evaluate`, and reported with
+  KSPDG's version, the scenarios and the seeds (CLAUDE.md, Results).
+- **Pass:**
+  - D1's scripted agent beats KSPDG's example agents on every named scenario;
+  - a learned layer is kept only if it beats D1's score on the same scenarios.
+
+  If none does, that is a finding, and D1 stays the agent, as in Stage 3.
+- **The competition:** entering an edition is the owner's call. No 2027 edition had been
+  announced on the challenge's pages when this was written.
+
+**Risks:**
+- **Real-time KSP:** an evaluation episode costs wall-clock minutes, so evaluation, not
+  training, is the scarce resource.
+- **3-D:** `ksp_sim` is planar. D0 says how much of KSPDG a 2-D or relative-motion model covers.
+- **Scores are sent out:** "This results file will then be sent to the authentication and
+  scoreboard server" (KSPDG's README). Check what `kspdg-evaluate` sends, and to whom, before
+  the first run.
+- **Version churn:** KSPDG, kRPC and KSP versions are pinned per run and recorded with the
+  results.
+- **KSPDG's cautions:** don't switch the spacecraft focus by hand during an evaluation, and
+  don't overwrite its mission save files.
+
 ## Stage 2: any vehicle, flown without learning
 - **Vehicle parameterisation:** `ksp_sim` builds its rocket from a description: stages, mass,
   thrust, Isp, drag area and inertia. Stage 1's bridge produces that description from KSP.
@@ -274,6 +353,8 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-14: Side stage D (KSPDG) added, at the owner's suggestion: an outside validator in
+  real KSP, with a scripted agent first (D1), and a learned layer only where it beats it (D2).
 - 2026-12-12: Gate 0p compares total Δv spent per episode (`dv_spent_mps`) from the same
   starts with the exact executor's reference, reports decisions, and is evaluated on the
   scripted helmsman's orders (#63 review).
