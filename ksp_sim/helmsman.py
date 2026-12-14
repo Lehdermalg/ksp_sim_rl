@@ -14,7 +14,8 @@ pilot flying the same order would have to turn first; this is the idealised vers
 helmsman gets exactly what it asks for. Coasts between burns, and the burns themselves, use
 the simulator's own integrator, drag included.
 
-An episode is at most `DECISIONS_MAX` decisions. Each decision is three numbers in (0, 1):
+An episode is at most `decisions_max` decisions (default `DECISIONS_MAX`); the observation
+gives the share of them still left. Each decision is three numbers in (0, 1):
 
     u0  where:  the true anomaly at which to burn, 2 pi u0 (0.5 = apoapsis, 0 or 1 = periapsis).
                 The burn starts the next time the vehicle passes that point. On an orbit with
@@ -37,7 +38,7 @@ import numpy as np
 from ksp_sim.environment import Environment, is_on_target, is_stable_orbit
 from ksp_sim.reward import orbital_reward
 
-DECISIONS_MAX = 5
+DECISIONS_MAX = 5  # the default; links 2-4 of C5 ran with it, the decision-cap arm with 10
 DV_MAX_MPS = 1000.0
 DV_DEADZONE = 0.1
 E_MIN = 1.0e-3
@@ -153,6 +154,8 @@ class HelmsmanEpisode:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
             raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
+        if int(decisions_max) != decisions_max or decisions_max < 1:
+            raise ValueError(f"decisions_max must be a whole number >= 1, not {decisions_max!r}")
         self.ship, self.planet = ship, planet
         self.target_alt_m = target_alt_m
         self.reward_mode = reward
