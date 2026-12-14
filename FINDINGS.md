@@ -130,15 +130,17 @@ L5–L8; the other lessons sit in the chains they came from.
   −3 to +4, and seeds 1–3 went from 16 to 14 (link 5). Its misses now come from the 4000 s
   window it cannot see, small trims that fall short, and one start (424249) that no run
   reaches. With "done" as its own output the policy stops again (32/40 episodes), which fits
-  the shared number being what kept it from stopping; but it stops short of the band, 7 times
-  at the 70 km edge, and on target falls to 23/40 (link 6). Gate 0a is not met (3, 5, 6 of 8
-  on seeds 1–3 in link 5).
+  the shared number being what kept it from stopping; but it stops short of the band. Its
+  stop follows the Δv still needed, so it stops at a 68–70 km periapsis as readily as at a
+  stable near miss, though the reward halves the decaying orbit: 10/40 end decaying (link 5:
+  2), and on target falls to 23/40 (link 6). Gate 0a is not met (3, 5, 6 of 8 on seeds 1–3 in
+  link 5).
 - **Best,** by the pooled count: `dv` reward, squared encoding, 10 decisions: 38/40 stable and
   28/40 on target on seeds 1–5 (link 5). On seeds 1–3, the gate's, cap 5 does better: 16/24
   against 14/24 (link 4).
 - **Next:** squared and cap 10 become the defaults; "done" as its own output stays off (link
-  6). Then the σ schedule, or a clock in the observation (for the owner). Then a pilot that turns, flying the helmsman's orders
-  (Gate 0p, #63).
+  6). Then the σ schedule, or a clock in the observation (for the owner). Then a pilot that
+  turns, flying the helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
@@ -189,7 +191,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [3](findings/C5.md#c5-3) | scored, 1/4 scorable held (#66); 4/6 (600 epochs) | Δv-to-target reward, 5 seeds: 0/40 on target, 24/40 stable, against k10's 1/40 and 26/40; 600 epochs, 3 seeds: 0/24. Paying up to 8× more for the finishing burn didn't make the policy order it; it stops just below "done". |
 | [4](findings/C5.md#c5-4) | scored, 6/6 held | Squared Δv encoding: `dv` 22/40 on target and 37/40 stable (from 0/40, 24/40), k10 14/40 and 40/40. The helmsman never orders "done" now; k10 often reaches the band and burns out of it. Gate 0a not met. |
 | [5](findings/C5.md#c5-5) | scored, 6/6 held | 10 decisions instead of 5: 28/40 on target, 38/40 stable (per seed −3 … +4). Seed 1 runs out of the 4000 s window; start 424249 fails in every run. Gate 0a not met (3, 5, 6 of 8). |
-| [6](findings/C5.md#c5-6) | scored, 5/9 held | "Done" as its own output: the policy stops again (32/40 episodes), but short of the band: 23/40 on target, 30/40 stable, 5 gained and 10 lost against link 5. Seven stops decay at the 70 km edge (L2). The flag stays off. Gate 0a not met (5, 2, 4 of 8). |
+| [6](findings/C5.md#c5-6) | scored, 5/9 held | "Done" as its own output: the policy stops again (32/40 episodes), but short of the band: 23/40 on target, 30/40 stable, 5 gained and 10 lost against link 5. 10/40 end decaying (link 5: 2), 7 of them stops at a 68–70 km periapsis, which the reward halves but the stop, following Δv still needed, doesn't separate. The flag stays off. Gate 0a not met (5, 2, 4 of 8). |
 
 ## Lessons
 | lesson | from | one line |
