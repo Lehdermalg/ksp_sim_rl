@@ -7,7 +7,7 @@ import numpy as np
 
 from ksp_sim.controls import action_to_controls, controls_to_action
 from ksp_sim.environment import Environment
-from ksp_sim.mathutil import wrap_pi
+from ksp_sim.mathutil import norm2, wrap_pi
 from ksp_sim.planet import Planet
 from ksp_sim.rocket import Rocket
 
@@ -34,7 +34,7 @@ def scripted_action(ship: Rocket, planet: Planet, target_alt_m: float, dt: float
     out of the air; with finite burns it stayed above 74.1 km from those circular starts.
     """
     r_vec = ship.position_m - planet.position_m
-    r = float(np.linalg.norm(r_vec))
+    r = norm2(r_vec)
     if r <= 0.0:
         return controls_to_action(0.0, 0.0)
 
@@ -105,7 +105,7 @@ def trim_action(ship: Rocket, planet: Planet, r_target: float, dt: float,
     mu = planet.gravitational_parameter
     x = ship.position_m - planet.position_m
     v = ship.velocity_mps - planet.velocity_mps
-    r = float(np.linalg.norm(x))
+    r = norm2(x)
     inv_a = 1.0 / ship.semi_major_axis_m
 
     def dv_at(r_here: float) -> float:

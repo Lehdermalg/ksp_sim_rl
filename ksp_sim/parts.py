@@ -25,6 +25,21 @@ class RadialSize(Enum):
     S5_Hu = 5.000
 
 
+# Bumped whenever any part's dry mass or tank contents change. `Rocket` compares it to skip
+# re-summing its masses on steps where nothing changed (coasting); the values it keeps are then
+# the ones the sums would give again, so results are unchanged bit for bit.
+_mass_state_version = 0
+
+
+def mass_state_version() -> int:
+    return _mass_state_version
+
+
+def _bump_mass_state():
+    global _mass_state_version
+    _mass_state_version += 1
+
+
 class ShipPart(object):
     def __init__(
         self,
@@ -47,6 +62,15 @@ class ShipPart(object):
         self.generates_drag = generates_drag
         if self.generates_drag and self.drag is None:
             raise ValueError(f"Part {name} set to '.generates_drag'={self.generates_drag}, but has '.drag'={self.drag}")
+
+    @property
+    def mass_kg(self) -> float:
+        return self._mass_kg
+
+    @mass_kg.setter
+    def mass_kg(self, value: float):
+        self._mass_kg = value
+        _bump_mass_state()
 
     @property
     def cross_section_m2(self) -> float:
@@ -89,6 +113,24 @@ class FuelTank(ShipPart):
             raise ValueError(f"Oxidizer amount was larger than capacity: {ox_u} > {ox_u_cap}.")
         self.ox_u_cap = ox_u_cap
         self.ox_u = ox_u
+
+    @property
+    def lf_u(self) -> float:
+        return self._lf_u
+
+    @lf_u.setter
+    def lf_u(self, value: float):
+        self._lf_u = value
+        _bump_mass_state()
+
+    @property
+    def ox_u(self) -> float:
+        return self._ox_u
+
+    @ox_u.setter
+    def ox_u(self, value: float):
+        self._ox_u = value
+        _bump_mass_state()
 
     @property
     def total_fuel_mass_kg(self) -> float:
