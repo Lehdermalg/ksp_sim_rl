@@ -2,8 +2,9 @@
 
 `FINDINGS.md` is the index and `findings/Cn.md` the full log. The index may only summarise the
 log, never run ahead of it: every link and lesson in the log has exactly one index line, every
-index link resolves, and an index line does not report a result for a link that is still only
-`predicted` in the log. Whether a one line is *accurate* stays a reviewer's job.
+index link resolves, and an index line's status column does not report a result for a link that
+is still only `predicted` in the log. A result claimed in the summary column is not caught, and
+whether an index line is *accurate* stays a reviewer's job.
 """
 import re
 import unittest
@@ -29,7 +30,8 @@ def anchors():
         for line in path.read_text().splitlines():
             for a in ANCHOR.findall(line):
                 key = (path.stem, a)
-                assert key not in out, f"duplicate anchor {key}"
+                if key in out:
+                    raise ValueError(f"duplicate anchor {key}")
                 out[key] = line
     return out
 
@@ -41,6 +43,31 @@ def index_rows():
         for chain, anchor in INDEX_LINK.findall(line):
             rows.append((chain, anchor, line))
     return rows
+
+
+LINK_ROW = re.compile(r"^\| \[\d+[a-z]?\]\(findings/")
+
+
+def runs_ahead(index_lines, log_anchors):
+    """Check the index's link rows against the log.
+
+    Returns (ahead, examined): `ahead` lists (chain, anchor, status) for every link row whose
+    status column reports a result (scored, held, refuted, supported, fixed) while its log line
+    is still only `predicted`; `examined` counts the link rows read. Only the status column is
+    read: a result claimed in the summary column is not caught.
+    """
+    ahead, examined = [], 0
+    for line in index_lines:
+        if not LINK_ROW.match(line):
+            continue
+        for chain, anchor in INDEX_LINK.findall(line):
+            examined += 1
+            log_line = log_anchors.get((chain, anchor), "")
+            only_predicted = "`predicted`" in log_line and "→" not in log_line
+            status = line.split("|")[2]
+            if only_predicted and RESULT_WORDS.search(status):
+                ahead.append((chain, anchor, status.strip()))
+    return ahead, examined
 
 
 class TestFindingsLayers(unittest.TestCase):
@@ -61,25 +88,23 @@ class TestFindingsLayers(unittest.TestCase):
         self.assertEqual(sorted(k for k, n in counts.items() if n > 1), [], "indexed twice")
 
     def test_index_does_not_run_ahead_of_the_log(self):
-        """A link still only `predicted` in the log has no result in its index line: the
-        mistake #68's review found (C5 link 2 scored in the index, not yet in the log)."""
-        known = anchors()
-        ahead = []
-        for chain, anchor, line in index_rows():
-            if not re.match(r"^\| \[\d+[a-z]?\]\(findings/", line):
-                continue
-            log_line = known.get((chain, anchor), "")
-            only_predicted = "`predicted`" in log_line and "→" not in log_line
-            status = line.split("|")[2]
-            if only_predicted and RESULT_WORDS.search(status):
-                ahead.append((chain, anchor, status.strip()))
+        """A link still only `predicted` in the log has no result in its index line's status:
+        the mistake #68's review found (C5 link 2 scored in the index, not yet in the log)."""
+        ahead, examined = runs_ahead(INDEX.read_text().splitlines(), anchors())
+        self.assertGreater(examined, 0, "no index link rows parsed: the check ran on nothing")
         self.assertEqual(ahead, [], "index reports a result the log does not have")
 
     def test_the_check_catches_a_result_the_log_lacks(self):
-        """The rule above, on a made-up pair, so a change to the parsing cannot silence it."""
-        log_line = '2. <a id="c5-2"></a>`predicted`: **a learned helmsman**'
-        status = " scored, 2/6 held "
-        self.assertTrue("`predicted`" in log_line and "→" not in log_line and RESULT_WORDS.search(status))
+        """`runs_ahead` itself, on a made-up index line and log line, so a change to its
+        parsing cannot silence the test above."""
+        log_anchors = {("C5", "c5-2"): '2. <a id="c5-2"></a>`predicted`: **a learned helmsman**'}
+        ahead_line = "| [2](findings/C5.md#c5-2) | scored, 2/6 held | a learned helmsman |"
+        quiet_line = "| [2](findings/C5.md#c5-2) | predicted | a learned helmsman, scored later |"
+        self.assertEqual(runs_ahead([ahead_line], log_anchors),
+                         ([("C5", "c5-2", "scored, 2/6 held")], 1))
+        self.assertEqual(runs_ahead([quiet_line], log_anchors), ([], 1))
+        scored_log = {("C5", "c5-2"): log_anchors[("C5", "c5-2")].replace("`predicted`", "`predicted` → scored")}
+        self.assertEqual(runs_ahead([ahead_line], scored_log), ([], 1))
 
 
 if __name__ == "__main__":
