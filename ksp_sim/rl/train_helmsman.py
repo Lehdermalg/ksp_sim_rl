@@ -27,7 +27,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (ACTION_DIM, DECISIONS_MAX, DV_ENCODINGS, OBS_DIM, REWARDS, HelmsmanEpisode,
+from ksp_sim.helmsman import (ACTION_DIM, COASTS, DECISIONS_MAX, DV_ENCODINGS, OBS_DIM, REWARDS, HelmsmanEpisode,
                               dv_to_target_mps)
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
@@ -46,6 +46,7 @@ class HelmsmanConfig:
     reward: str = "k10"            # "k10" (C5 link 2) | "dv": delta-v to target (#40)
     dv_encoding: str = "linear"    # u1 -> delta-v: "linear" (links 2-3) | "squared" (#75 review)
     decisions_max: int = DECISIONS_MAX  # orders per episode; 5 in links 2-4
+    coast: str = "verlet"          # "verlet" (links 1-5) | "kepler": exact orbit above the atmosphere
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -76,11 +77,11 @@ def start_kwargs(start: str) -> dict:
 
 
 def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear",
-                decisions_max: int = DECISIONS_MAX) -> HelmsmanEpisode:
+                decisions_max: int = DECISIONS_MAX, coast: str = "verlet") -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
     return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding,
-                                            decisions_max=decisions_max)
+                                            decisions_max=decisions_max, coast=coast)
 
 
 def policy_forward(model, obs):
@@ -93,7 +94,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     returns, decisions, dvs, outcomes = [], [], [], []
     for k in range(config.episodes_per_epoch):
         ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward,
-                         dv_encoding=config.dv_encoding, decisions_max=config.decisions_max)
+                         dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
+                         coast=config.coast)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -211,7 +213,8 @@ def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
                       for t, o, d in ep.burns]}
 
 
-def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_max: int = DECISIONS_MAX) -> dict:
+def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_max: int = DECISIONS_MAX,
+             coast: str = "verlet") -> dict:
     """Fixed grazing start (1 episode: deterministic) and Gate 0a's evaluation: the hardest start
     distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s.
     `dv_encoding` and `decisions_max` must be the ones the policy trained with (its config's)."""
@@ -219,7 +222,8 @@ def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_ma
     for name, start, n in (("fixed_grazing", "grazing", 1), ("hardest", "hardest", episodes)):
         eps = []
         for k in range(n):
-            ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding, decisions_max=decisions_max)
+            ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding, decisions_max=decisions_max,
+                             coast=coast)
             vf = ep.ship.norm_velocity_mps / ep.planet.orbital_velocity_mps(ep.ship.current_alt_m)
             eps.append(episode_summary(fly_deterministic(model, ep), vf))
         dv = [e["dv_spent_mps"] for e in eps]
@@ -255,12 +259,19 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int)
     p.add_argument("--env-seed", type=int)
     p.add_argument("--sigma", type=float)
+    p.add_argument("--coast", choices=COASTS,
+                   help="verlet (default, links 1-5) or kepler: the exact orbit above the atmosphere")
     p.add_argument("--evaluate-only", action="store_true", help="evaluate latest.weights.h5 in --run-dir")
     args = p.parse_args(argv)
 
     if args.evaluate_only:
         from ksp_sim.rl import model as rl_model
         config = HelmsmanConfig(**json.load(open(os.path.join(args.run_dir, "config.json"))))
+        eval_name = "eval-helmsman.json"
+        if args.coast is not None and args.coast != config.coast:
+            # a trained policy flown with another coast: kept apart from its own evaluation
+            config = dataclasses.replace(config, coast=args.coast)
+            eval_name = f"eval-helmsman-coast-{args.coast}.json"
         model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
                                      action_dim=ACTION_DIM)
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
@@ -268,14 +279,16 @@ def main(argv=None) -> int:
         overrides = {k: v for k, v in vars(args).items()
                      if k in {f.name for f in dataclasses.fields(HelmsmanConfig)} and v is not None}
         config = HelmsmanConfig(**overrides)
+        eval_name = "eval-helmsman.json"
         os.makedirs(args.run_dir, exist_ok=True)
         train(config, args.run_dir)
         from ksp_sim.rl import model as rl_model
         model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
                                      action_dim=ACTION_DIM)
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
-    result = evaluate(model, dv_encoding=config.dv_encoding, decisions_max=config.decisions_max)
-    _replace_json(result, os.path.join(args.run_dir, "eval-helmsman.json"))
+    result = evaluate(model, dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
+                      coast=config.coast)
+    _replace_json(result, os.path.join(args.run_dir, eval_name))
     print_evaluation(result)
     return 0
 
