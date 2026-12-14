@@ -26,6 +26,16 @@ gives the share of them still left. Each decision is three numbers in (0, 1):
     u2  which way: 2 pi (u2 - 0.5) from the velocity vector, positive towards radially out.
                 0.5 = prograde, 0 or 1 = retrograde.
 
+With `done_output` (C5, the "done" arm) a decision is four numbers: "done" is its own output
+and leaves u1 to the delta-v alone.
+
+    u1  how much: DV_MAX_MPS * x with x = u1 over the whole of [0, 1] (no dead zone), linear or
+                squared as above. An order of 0 m/s flies nothing and ends nothing.
+    u3  stop: u3 > DONE_THRESHOLD ends the episode before the order is flown.
+
+DONE_THRESHOLD is 0.5 because the untrained policy's sigmoid head starts every output near 0.5:
+at sigma 0.05 a threshold more than about 2 sigma from there would never be explored.
+
 The orbit is judged at `EPISODE_S` (4000 s, as Gate 0a's evaluation): after the last decision
 the vehicle coasts there unless its orbit is already stable, which in vacuum it keeps.
 """
@@ -46,7 +56,8 @@ BURN_DT_S = 0.1
 COAST_DT_S = 1.0
 EPISODE_S = 4000.0
 OBS_DIM = 11
-ACTION_DIM = 3
+ACTION_DIM = 3  # without `done_output`; with it, ACTION_DIM + 1 (see `action_dim`)
+DONE_THRESHOLD = 0.5  # u3 above it is "done", with `done_output`
 
 # Terminal reward. A crash is the worst outcome; otherwise the k10 orbital reward, halved
 # unless the orbit is stable (periapsis above the atmosphere), less a cost on delta-v.
@@ -78,6 +89,11 @@ class Burn:
     true_anomaly_rad: float
     dv_mps: float
     angle_rad: float
+    done: bool = False  # the order ends the episode; without `done_output`, dv 0 is "done"
+
+
+def action_dim(done_output: bool = False) -> int:
+    return ACTION_DIM + 1 if done_output else ACTION_DIM
 
 
 def _check_encoding(dv_encoding: str) -> None:
@@ -85,29 +101,44 @@ def _check_encoding(dv_encoding: str) -> None:
         raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
 
 
-def decode(action, dv_encoding: str = "linear") -> Burn:
+def decode(action, dv_encoding: str = "linear", done_output: bool = False) -> Burn:
     _check_encoding(dv_encoding)
     u = np.clip(np.asarray(action, dtype=float).reshape(-1), 0.0, 1.0)
-    if u[1] <= DV_DEADZONE:
-        dv = 0.0
-    elif dv_encoding == "squared":
-        dv = DV_MAX_MPS * ((u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE)) ** 2
+    if done_output:
+        if u.size < ACTION_DIM + 1:
+            raise ValueError(f"with done_output an action is {ACTION_DIM + 1} numbers, not {u.size}")
+        x = u[1]
+        dv = DV_MAX_MPS * (x ** 2 if dv_encoding == "squared" else x)
+        done = bool(u[3] > DONE_THRESHOLD)
     else:
-        dv = DV_MAX_MPS * (u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE)
-    return Burn(true_anomaly_rad=2.0 * math.pi * u[0], dv_mps=dv, angle_rad=2.0 * math.pi * (u[2] - 0.5))
+        if u[1] <= DV_DEADZONE:
+            dv = 0.0
+        elif dv_encoding == "squared":
+            dv = DV_MAX_MPS * ((u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE)) ** 2
+        else:
+            dv = DV_MAX_MPS * (u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE)
+        done = dv <= 0.0
+    return Burn(true_anomaly_rad=2.0 * math.pi * u[0], dv_mps=dv, angle_rad=2.0 * math.pi * (u[2] - 0.5),
+                done=done)
 
 
-def encode(burn: Burn, dv_encoding: str = "linear") -> np.ndarray:
-    """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done"."""
+def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False) -> np.ndarray:
+    """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done", and
+    so does `burn.done`."""
     _check_encoding(dv_encoding)
     u0 = (burn.true_anomaly_rad % (2.0 * math.pi)) / (2.0 * math.pi)
-    if burn.dv_mps <= 0.0:
+    u2 = 0.5 + (((burn.angle_rad + math.pi) % (2.0 * math.pi)) - math.pi) / (2.0 * math.pi)
+    if done_output:
+        x = max(burn.dv_mps, 0.0) / DV_MAX_MPS
+        u1 = math.sqrt(x) if dv_encoding == "squared" else x
+        u3 = 1.0 if (burn.done or burn.dv_mps <= 0.0) else 0.0
+        return np.clip(np.array([u0, u1, u2, u3], dtype=float), 0.0, 1.0)
+    if burn.done or burn.dv_mps <= 0.0:
         u1 = 0.0
     elif dv_encoding == "squared":
         u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * math.sqrt(burn.dv_mps / DV_MAX_MPS)
     else:  # grouped as before the squared encoding, so linear stays bit-identical
         u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * burn.dv_mps / DV_MAX_MPS
-    u2 = 0.5 + (((burn.angle_rad + math.pi) % (2.0 * math.pi)) - math.pi) / (2.0 * math.pi)
     return np.clip(np.array([u0, u1, u2], dtype=float), 0.0, 1.0)
 
 
@@ -149,7 +180,8 @@ class HelmsmanEpisode:
     """One episode: a start state, up to `decisions_max` ordered burns, a judged final orbit."""
 
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
-                 episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear"):
+                 episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
+                 done_output: bool = False):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
@@ -161,10 +193,12 @@ class HelmsmanEpisode:
         self.reward_mode = reward
         self.dv_encoding = dv_encoding
         self.decisions_max = decisions_max
+        self.done_output = bool(done_output)
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
         self.done = False
+        self.ended_by = None  # "done", "crash", "cap" or "clock", once the episode is done
         self.burns = []  # (t_start, ordered dv, delivered dv)
         self.ship.throttle = 0.0
         self.ship.pitch_rate_radps = 0.0
@@ -267,16 +301,18 @@ class HelmsmanEpisode:
         terminal reward."""
         if self.done:
             raise RuntimeError("episode is done")
-        order = decode(action, self.dv_encoding)
+        order = decode(action, self.dv_encoding, self.done_output)
         self.decisions += 1
-        if order.dv_mps > 0.0:
+        if not order.done and order.dv_mps > 0.0:
             self.coast_to(order.true_anomaly_rad)
             if not self.ship.crashed and self.t < self.episode_s:
                 t0 = self.t
                 delivered = self.burn(order.dv_mps, order.angle_rad)
                 self.burns.append((t0, order.dv_mps, delivered))
-        if order.dv_mps <= 0.0 or self.decisions >= self.decisions_max or self.ship.crashed \
+        if order.done or self.decisions >= self.decisions_max or self.ship.crashed \
                 or self.t >= self.episode_s:
+            self.ended_by = ("done" if order.done else "crash" if self.ship.crashed
+                             else "cap" if self.decisions >= self.decisions_max else "clock")
             return self.finish()
         return 0.0
 
@@ -359,7 +395,7 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
     ship, planet = episode.ship, episode.planet
     r_t = planet.radius_m + episode.target_alt_m
     if is_on_target(ship, planet, episode.target_alt_m):
-        return encode(Burn(0.0, 0.0, 0.0), episode.dv_encoding)
+        return encode(Burn(0.0, 0.0, 0.0), episode.dv_encoding, episode.done_output)
 
     ra, rp = ship.r_apoapsis, ship.r_periapsis
     if not (np.isfinite(ra) and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0):
@@ -369,7 +405,7 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
         v_needed = math.sqrt(2.0 * planet.gravitational_parameter * r_t / (r_now * (r_now + r_t)))
         dv = v_needed - float(np.linalg.norm(v))
         return encode(Burn(_now_or(ship, planet, 0.0), abs(dv), 0.0 if dv >= 0.0 else math.pi),
-                      episode.dv_encoding)
+                      episode.dv_encoding, episode.done_output)
 
     if abs(ra - r_t) <= apsis_tol_m:
         at_apoapsis = True
@@ -377,7 +413,7 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
         at_apoapsis = False
     else:
         at_apoapsis = abs(rp - r_t) >= abs(ra - r_t)  # fix the worse apsis from the other one
-    return encode(_apsis_burn(ship, planet, at_apoapsis, r_t), episode.dv_encoding)
+    return encode(_apsis_burn(ship, planet, at_apoapsis, r_t), episode.dv_encoding, episode.done_output)
 
 
 def _now_or(ship, planet, nu: float, tol_rad: float = 0.02) -> float:

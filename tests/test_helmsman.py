@@ -10,18 +10,19 @@ import numpy as np
 import pytest
 
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (CRASH_REWARD, DECISIONS_MAX, DV_DEADZONE, DV_ENCODINGS, DV_MAX_MPS, Burn,
-                              HelmsmanEpisode, decode, dv_to_target_mps, encode, fly, scripted_order,
-                              true_anomaly)
+from ksp_sim.helmsman import (ACTION_DIM, CRASH_REWARD, DECISIONS_MAX, DONE_THRESHOLD, DV_DEADZONE,
+                              DV_ENCODINGS, DV_MAX_MPS, Burn, HelmsmanEpisode, action_dim, decode,
+                              dv_to_target_mps, encode, fly, scripted_order, true_anomaly)
 from tests.helpers import TARGET_ALT
 
 HARDEST = 1.0e6
 
 
-def episode(seed=0, dv_encoding="linear", decisions_max=DECISIONS_MAX, **start):
+def episode(seed=0, dv_encoding="linear", decisions_max=DECISIONS_MAX, done_output=False, **start):
     start = start or {"start_alt_m": TARGET_ALT, "start_other_apsis_alt_m": 0.0}
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed, **start)
-    return HelmsmanEpisode.from_environment(env, dv_encoding=dv_encoding, decisions_max=decisions_max)
+    return HelmsmanEpisode.from_environment(env, dv_encoding=dv_encoding, decisions_max=decisions_max,
+                                            done_output=done_output)
 
 
 def just_ahead(obs) -> float:
@@ -186,6 +187,106 @@ class TestExecutor(unittest.TestCase):
         self.assertLessEqual(n, DECISIONS_MAX)
 
 
+class TestDoneOutput(unittest.TestCase):
+    """"Done" as its own output (C5, the "done" arm). Off, everything is as before; on, a decision
+    is four numbers, u3 > DONE_THRESHOLD stops, and u1 orders delta-v over the whole of [0, 1]."""
+
+    def test_off_by_default(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
+        self.assertFalse(HelmsmanConfig().done_output)
+        self.assertFalse(new_episode("grazing", 0).done_output)
+        self.assertEqual((ACTION_DIM, action_dim(), action_dim(True)), (3, 3, 4))
+        self.assertTrue(new_episode("grazing", 0, done_output=True).done_output)
+
+    def test_off_path_is_mains_arithmetic(self):
+        """Off, u1 decodes exactly as before the flag (the dead zone is "done"), and a fourth
+        number is ignored."""
+        for enc in DV_ENCODINGS:
+            for u1 in (0.0, 0.05, DV_DEADZONE, DV_DEADZONE + 1e-12, 0.118, 0.2, 0.5, 0.99, 1.0):
+                if u1 <= DV_DEADZONE:  # main's expressions, grouped as main groups them
+                    want = 0.0
+                elif enc == "squared":
+                    want = DV_MAX_MPS * ((u1 - DV_DEADZONE) / (1.0 - DV_DEADZONE)) ** 2
+                else:
+                    want = DV_MAX_MPS * (u1 - DV_DEADZONE) / (1.0 - DV_DEADZONE)
+                b = decode([0.3, u1, 0.6], enc)
+                self.assertEqual(b.dv_mps, want, (enc, u1))
+                self.assertEqual(b.done, u1 <= DV_DEADZONE, (enc, u1))
+                self.assertEqual(decode([0.3, u1, 0.6, 1.0], enc), b)
+                self.assertEqual(len(encode(b, enc)), 3)
+
+    def test_on_path_u1_has_no_dead_zone(self):
+        for u1, lin, sq in ((0.0, 0.0, 0.0), (0.05, 50.0, 2.5), (0.5, 500.0, 250.0), (1.0, 1000.0, 1000.0)):
+            self.assertAlmostEqual(decode([0.5, u1, 0.5, 0.0], "linear", True).dv_mps, lin)
+            self.assertAlmostEqual(decode([0.5, u1, 0.5, 0.0], "squared", True).dv_mps, sq)
+            self.assertFalse(decode([0.5, u1, 0.5, 0.0], "squared", True).done)
+
+    def test_on_path_u3_stops(self):
+        self.assertFalse(decode([0.5, 0.5, 0.5, DONE_THRESHOLD], "squared", True).done)
+        self.assertTrue(decode([0.5, 0.5, 0.5, DONE_THRESHOLD + 1e-9], "squared", True).done)
+        self.assertTrue(decode([0.5, 0.9, 0.5, 0.9], "squared", True).done)  # whatever u1 orders
+        self.assertEqual(DONE_THRESHOLD, 0.5)
+
+    def test_on_path_needs_four_numbers(self):
+        with self.assertRaises(ValueError):
+            decode([0.5, 0.5, 0.5], "squared", True)
+
+    def test_on_path_round_trip(self):
+        for enc in DV_ENCODINGS:
+            for burn in (Burn(0.0, 0.5, 0.0), Burn(math.pi, 20.0, math.pi), Burn(1.0, 450.0, -0.3),
+                         Burn(2.0, 1000.0, 0.3)):
+                u = encode(burn, enc, True)
+                self.assertEqual(len(u), 4)
+                back = decode(u, enc, True)
+                self.assertAlmostEqual(back.true_anomaly_rad, burn.true_anomaly_rad, places=9)
+                self.assertAlmostEqual(back.dv_mps, burn.dv_mps, places=9)
+                self.assertAlmostEqual(math.remainder(back.angle_rad - burn.angle_rad, 2 * math.pi), 0.0, places=9)
+                self.assertFalse(back.done)
+            self.assertTrue(decode(encode(Burn(0.0, 0.0, 0.0), enc, True), enc, True).done)
+            self.assertTrue(decode(encode(Burn(0.0, 50.0, 0.0, done=True), enc, True), enc, True).done)
+
+    def test_a_stop_is_not_flown(self):
+        """u3 stops before the order: the burn u1 asks for is never made."""
+        ep = episode(done_output=True)
+        ep.step([0.5, 0.9, 0.5, 0.9])
+        self.assertTrue(ep.done)
+        self.assertEqual((ep.burns, ep.ship.dv_spent_mps, ep.decisions, ep.ended_by), ([], 0.0, 1, "done"))
+        off = episode()
+        off.step([0.5, 0.0, 0.5])  # the off path's "done" first: the grazing start crashes
+        self.assertEqual((ep.outcome, ep.t, ep.reward()), (off.outcome, off.t, off.reward()))
+
+    def test_a_zero_order_flies_nothing_and_goes_on(self):
+        ep = episode(done_output=True)
+        ep.step([0.5, 0.0, 0.5, 0.0])
+        self.assertFalse(ep.done)
+        self.assertEqual((ep.burns, ep.t, ep.decisions), ([], 0.0, 1))
+
+    def test_ended_by(self):
+        off = episode()
+        off.step([0.5, 0.0, 0.5])
+        self.assertEqual(off.ended_by, "done")
+        for done_output in (False, True):
+            ep = episode(done_output=done_output, decisions_max=3)
+            while not ep.done:
+                self.assertIsNone(ep.ended_by)
+                ep.step(encode(Burn(2.0 * math.pi * just_ahead(ep.observe()), 0.1, 0.0), "linear", done_output))
+            self.assertEqual((ep.ended_by, ep.decisions), ("cap", 3))
+
+    def test_the_scripted_helmsman_flies_gate_0a_the_same_with_the_flag(self):
+        """Gate 0a's evaluation (424242-424249): 8/8 on target, the same delta-v and burns."""
+        for enc in DV_ENCODINGS:
+            on_target = 0
+            for seed in range(424242, 424250):
+                off = fly(episode(seed=seed, dv_encoding=enc, progress_signal=HARDEST), scripted_order)
+                on = fly(episode(seed=seed, dv_encoding=enc, done_output=True, progress_signal=HARDEST),
+                         scripted_order)
+                self.assertEqual(on.outcome, off.outcome)
+                self.assertEqual((on.decisions, len(on.burns), on.ended_by), (off.decisions, len(off.burns), "done"))
+                self.assertAlmostEqual(on.ship.dv_spent_mps, off.ship.dv_spent_mps, places=6)
+                on_target += on.outcome == "on_target"
+            self.assertEqual(on_target, 8, enc)
+
+
 class TestReward(unittest.TestCase):
     def test_a_periapsis_in_the_air_pays_half(self):
         low = episode(start_alt_m=75.6e3, start_other_apsis_alt_m=69.2e3)
@@ -317,6 +418,27 @@ class TestTraining(unittest.TestCase):
             self.assertEqual(result["fixed_grazing"]["episodes"], 1)
             self.assertTrue(os.path.exists(os.path.join(run_dir, "latest.weights.h5")))
 
+    def test_done_output_trains_and_counts_how_episodes_end(self):
+        """A four-output run trains, and metrics.csv counts how each episode ended jointly with
+        its outcome, agreeing with both marginal counts."""
+        import csv, json, os
+        from collections import Counter
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "8", "--seed", "1",
+                     "--reward", "dv", "--dv-encoding", "squared", "--decisions-max", "10", "--done-output"])
+            row = next(csv.DictReader(open(os.path.join(run_dir, "metrics.csv"))))
+            joint = json.loads(row["ended_by_outcome"])
+            self.assertEqual(sum(joint.values()), 8)
+            by_end, by_outcome = Counter(), Counter()
+            for k, n in joint.items():
+                end, outcome = k.split("/")
+                by_end[end] += n
+                by_outcome[outcome] += n
+            self.assertEqual(dict(by_end), json.loads(row["ended_by"]))
+            self.assertEqual(dict(by_outcome), json.loads(row["outcomes"]))
+            self.assertTrue(json.load(open(os.path.join(run_dir, "config.json")))["done_output"])
+
     def test_evaluation_decodes_with_the_trained_encoding(self):
         """A squared-encoding policy must be judged through the squared map, not the linear one."""
         from ksp_sim.rl import train_helmsman as th
@@ -340,6 +462,20 @@ class TestTraining(unittest.TestCase):
         n = {cap: th.evaluate(policy, episodes=1, decisions_max=cap)["fixed_grazing"]["per_episode"][0]["decisions"]
              for cap in (5, 10)}
         self.assertEqual(n, {5: 5, 10: 10})
+
+    def test_evaluation_flies_the_trained_done_output(self):
+        """A four-output policy must be judged with u3 as its stop, and its u1 without the dead zone."""
+        from ksp_sim.rl import train_helmsman as th
+
+        def stop_policy(obs, training=False):  # u1 alone would order a burn; u3 says stop
+            return np.array([[0.5, 0.5, 0.5, 0.9]]), np.zeros((1, 1))
+        e = th.evaluate(stop_policy, episodes=1, done_output=True)["fixed_grazing"]["per_episode"][0]
+        self.assertEqual((e["decisions"], e["ended_by"], e["burns"]), (1, "done", []))
+
+        def burn_policy(obs, training=False):  # 50 m/s prograde just ahead (linear, no dead zone)
+            return np.array([[just_ahead(np.asarray(obs)[0]), 0.05, 0.5, 0.1]]), np.zeros((1, 1))
+        e = th.evaluate(burn_policy, episodes=1, done_output=True)["fixed_grazing"]["per_episode"][0]
+        self.assertAlmostEqual(e["burns"][0]["ordered_mps"], 50.0, places=1)
 
 
 if __name__ == "__main__":
