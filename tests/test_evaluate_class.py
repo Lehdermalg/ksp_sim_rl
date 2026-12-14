@@ -55,6 +55,21 @@ class TestClassEvaluation(unittest.TestCase):
             self.assertEqual(out["census"]["class"]["retrograde_abs_gt_90"], out["census"]["class"]["orders_ge_1mps"])
             self.assertGreater(out["census"]["class"]["orders_ge_1mps"], 0)
             self.assertIn("cross_check", out)
+            if direction == "vector":
+                self.assertAlmostEqual(out["census"]["class"]["vector_length_median"], 0.4)  # u2 = 0.1
+                self.assertEqual(out["census"]["class"]["vector_length_lt_0_05"], 0)
+            else:
+                self.assertNotIn("vector_length_median", out["census"]["class"])
+
+    def test_flown_options_require_the_training_options(self):
+        """A config without `decisions_max` (or `reward`, `dv_encoding`) is refused, not flown
+        under a default it never trained with; the later flags default to off."""
+        cfg = dict(reward="dv", dv_encoding="squared", decisions_max=10)
+        self.assertEqual(self.tool.flown_options(cfg)["direction_encoding"], "angle")
+        self.assertEqual(self.tool.flown_options(cfg)["decisions_max"], 10)
+        for k in cfg:
+            with self.assertRaises(KeyError):
+                self.tool.flown_options({x: v for x, v in cfg.items() if x != k})
 
 
 if __name__ == "__main__":

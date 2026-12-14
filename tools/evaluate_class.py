@@ -59,9 +59,15 @@ def find_class_seeds(n=64):
 
 
 def flown_options(cfg):
-    return dict(reward=cfg.get("reward", "k10"), dv_encoding=cfg.get("dv_encoding", "linear"),
-                decisions_max=cfg.get("decisions_max", 5), done_output=cfg.get("done_output", False),
-                observe_clock=cfg.get("observe_clock", False),
+    """The episode options a run trained with, from its `config.json`. `reward`, `dv_encoding` and
+    `decisions_max` are required: every C5 config records them, and a default (5 decisions, say)
+    would fly the policy under options it never trained on. The flags added later default to
+    their off value, which is what a config written before them trained with."""
+    missing = [k for k in ("reward", "dv_encoding", "decisions_max") if k not in cfg]
+    if missing:
+        raise KeyError(f"config.json lacks {missing}: the options the policy trained with are unknown")
+    return dict(reward=cfg["reward"], dv_encoding=cfg["dv_encoding"], decisions_max=cfg["decisions_max"],
+                done_output=cfg.get("done_output", False), observe_clock=cfg.get("observe_clock", False),
                 direction_encoding=cfg.get("direction_encoding", "angle"))
 
 
@@ -72,7 +78,10 @@ def fly(policy, seed, coast, opts):
     while not ep.done:
         u = np.clip(policy(ep.observe()), 0.0, 1.0)
         b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding)
-        orders.append({"dv_mps": round(float(b.dv_mps), 3), "angle_deg": round(math.degrees(b.angle_rad), 2)})
+        order = {"dv_mps": round(float(b.dv_mps), 3), "angle_deg": round(math.degrees(b.angle_rad), 2)}
+        if ep.direction_encoding == "vector":  # how far from the centre: a short vector's angle is fragile
+            order["vector_length"] = round(math.hypot(u[2] - 0.5, u[3] - 0.5), 4)
+        orders.append(order)
         ep.step(u)
     return ep, orders
 
@@ -86,9 +95,15 @@ def summary(ep, orders):
 
 
 def census(order_lists):
-    a = [o["angle_deg"] for orders in order_lists for o in orders if o["dv_mps"] >= 1.0]
-    return {"orders_ge_1mps": len(a), "retrograde_abs_gt_90": sum(abs(x) > 90.0 for x in a),
-            "radial_in_lt_0": sum(x < 0.0 for x in a)}
+    os_ = [o for orders in order_lists for o in orders if o["dv_mps"] >= 1.0]
+    a = [o["angle_deg"] for o in os_]
+    out = {"orders_ge_1mps": len(a), "retrograde_abs_gt_90": sum(abs(x) > 90.0 for x in a),
+           "radial_in_lt_0": sum(x < 0.0 for x in a)}
+    lengths = [o["vector_length"] for o in os_ if "vector_length" in o]
+    if lengths:
+        out["vector_length_median"] = round(float(np.median(lengths)), 4)
+        out["vector_length_lt_0_05"] = sum(x < 0.05 for x in lengths)
+    return out
 
 
 def evaluate_class(policy, coast, opts):

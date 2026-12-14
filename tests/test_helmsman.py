@@ -674,8 +674,10 @@ class TestDirectionVector(unittest.TestCase):
         self.assertEqual(v(0.5, 0.5), 0.0)                       # the centre: prograde
 
     def test_retrograde_is_as_reachable_as_prograde_near_the_untrained_output(self):
-        """The reason for the arm: outputs near 0.5 with sigma 0.05 sample retrograde (|angle| > 90
-        degrees) about half the time with "vector", essentially never with "angle" (5 sigma)."""
+        """The reason for the arm: outputs at 0.5 with sigma 0.05 sample retrograde (|angle| > 90
+        degrees) about half the time with "vector", essentially never with "angle" (5 sigma). The
+        untrained head's outputs lie at 0.49-0.51; 0.01 towards prograde gives about 0.42, 0.02
+        about 0.34 (the review of #100)."""
         rng = np.random.default_rng(0)
         u = np.clip(0.5 + 0.05 * rng.standard_normal((20000, 4)), 0.0, 1.0)
         vec = np.array([abs(decode(x, "squared", direction_encoding="vector").angle_rad) > math.pi / 2 for x in u])
