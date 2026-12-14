@@ -1,0 +1,76 @@
+"""`tools/evaluate_class.py`, the direction arm's class evaluation (#99): its 64 starts are the
+named ones, disjoint from training and from Gate 0a, and it flies any policy to a result."""
+
+import importlib.util
+import os
+import unittest
+
+import numpy as np
+
+_TOOL = os.path.join(os.path.dirname(__file__), os.pardir, "tools", "evaluate_class.py")
+
+
+def _tool():
+    spec = importlib.util.spec_from_file_location("evaluate_class", _TOOL)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestClassEvaluation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = _tool()
+
+    def test_class_seeds_are_the_named_ones(self):
+        self.assertEqual(self.tool.find_class_seeds(), self.tool.CLASS_SEEDS)
+        self.assertEqual(len(set(self.tool.CLASS_SEEDS)), 64)
+
+    def test_class_seeds_are_disjoint_from_training_and_gate_0a(self):
+        # training: env seed = seed x 100000 + 1000 x epoch + episode, seeds 1-8, 300 x 64
+        last_training_seed = 8 * 100000 + 1000 * 299 + 63
+        for s in self.tool.CLASS_SEEDS:
+            self.assertGreater(s, last_training_seed)
+            self.assertFalse(424242 <= s <= 424249)
+
+    def test_every_class_start_begins_at_105_km_or_above(self):
+        from ksp_sim.rl.train_helmsman import new_episode
+        for s in self.tool.CLASS_SEEDS:
+            ep = new_episode("hardest", s)
+            self.assertGreaterEqual((ep.ship.r_apoapsis - ep.planet.radius_m) / 1e3, 105.0)
+
+    def test_flies_a_policy_and_counts(self):
+        """A stub that orders 20 m/s straight back at the periapsis, then "done": the census
+        sees retrograde orders, under either direction encoding."""
+        for direction, u in (("vector", [0.0, 0.25, 0.1, 0.5]), ("angle", [0.0, 0.25, 0.0])):
+            calls = []
+
+            def policy(obs):
+                calls.append(1)
+                return np.array(u if len(calls) % 2 else [0.0, 0.0] + u[2:])  # burn, then "done"
+            opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, done_output=False,
+                        observe_clock=False, direction_encoding=direction)
+            out = self.tool.evaluate_class(policy, "kepler", opts)
+            self.assertEqual(out["class"]["episodes"], 64)
+            self.assertEqual(out["census"]["class"]["retrograde_abs_gt_90"], out["census"]["class"]["orders_ge_1mps"])
+            self.assertGreater(out["census"]["class"]["orders_ge_1mps"], 0)
+            self.assertIn("cross_check", out)
+            if direction == "vector":
+                self.assertAlmostEqual(out["census"]["class"]["vector_length_median"], 0.4)  # u2 = 0.1
+                self.assertEqual(out["census"]["class"]["vector_length_lt_0_05"], 0)
+            else:
+                self.assertNotIn("vector_length_median", out["census"]["class"])
+
+    def test_flown_options_require_the_training_options(self):
+        """A config without `decisions_max` (or `reward`, `dv_encoding`) is refused, not flown
+        under a default it never trained with; the later flags default to off."""
+        cfg = dict(reward="dv", dv_encoding="squared", decisions_max=10)
+        self.assertEqual(self.tool.flown_options(cfg)["direction_encoding"], "angle")
+        self.assertEqual(self.tool.flown_options(cfg)["decisions_max"], 10)
+        for k in cfg:
+            with self.assertRaises(KeyError):
+                self.tool.flown_options({x: v for x, v in cfg.items() if x != k})
+
+
+if __name__ == "__main__":
+    unittest.main()

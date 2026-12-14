@@ -164,7 +164,8 @@ def path_b(seed, coast, peri_km):
     """Prograde at the apoapsis to put the periapsis at `peri_km`; returns the episode there."""
     ep = start_ep(seed, coast)
     r_other = ep.planet.radius_m + peri_km * 1e3
-    ep.step(encode(_apsis_burn(ep.ship, ep.planet, True, r_other), ep.dv_encoding, ep.done_output))
+    ep.step(encode(_apsis_burn(ep.ship, ep.planet, True, r_other), ep.dv_encoding, ep.done_output,
+                   ep.direction_encoding))
     return ep
 
 
@@ -238,7 +239,7 @@ def fly_policy(model, ep, forced=None, log=None):
             mu, _ = policy_forward(model, ep.observe())
             u = np.clip(mu, 0.0, 1.0)
         if log is not None:
-            b = decode(u, ep.dv_encoding, ep.done_output)
+            b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding)
             log.append({"u": [round(float(x), 4) for x in u], "forced": first and forced is not None,
                         "nu_deg": round(math.degrees(b.true_anomaly_rad), 1), "dv_mps": round(b.dv_mps, 2),
                         "angle_deg": round(math.degrees(b.angle_rad), 1), "done": b.done, **orbit(ep)})
@@ -299,7 +300,7 @@ def step5_probe(seed, coast, policies):
                 forced = scripted_order(ep)
             else:
                 forced = encode(_apsis_burn(ep.ship, ep.planet, True, ep.planet.radius_m + 75e3),
-                                ep.dv_encoding, ep.done_output)
+                                ep.dv_encoding, ep.done_output, ep.direction_encoding)
             log = []
             fly_policy(model, ep, forced=forced, log=log)
             out[label][f"seed {s}"] = {"outcome": ep.outcome, **orbit(ep), "ended_by": ep.ended_by,
@@ -336,7 +337,8 @@ def load_policies(runs, seeds):
         assert (cfg["reward"], cfg["dv_encoding"], cfg["decisions_max"]) == (FLAGS["reward"], FLAGS["dv_encoding"],
                                                                            FLAGS["decisions_max"]), cfg
         m = rl_model.build_model(obs_dim=obs_dim(cfg.get("observe_clock", False)), hidden=cfg["hidden"],
-                                 layers=cfg["layers"], action_dim=action_dim(cfg.get("done_output", False)))
+                                 layers=cfg["layers"], action_dim=action_dim(cfg.get("done_output", False),
+                                                                             cfg.get("direction_encoding", "angle")))
         m.load_weights(os.path.join(d, "latest.weights.h5"))
         out[s] = m
     return out
