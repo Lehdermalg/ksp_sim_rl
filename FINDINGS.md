@@ -66,6 +66,7 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-13 | k10, squared Δv encoding | [C5 · 4](findings/C5.md#c5-4) | `e2ce9c0` | 5 | 40/40 | 14/40 (6, 0, 2, 3, 3) | (above) |
 | 2026-12-13 | Δv-to-target, squared, **10 decisions** (#77) | [C5 · 5](findings/C5.md#c5-5) | `531c547` | 5 | 38/40 | **28/40** (3, 5, 6, 7, 7) | 6/6 |
 | 2026-12-14 | Δv-to-target, squared, 10 decisions, **"done" as its own output** (#82) | [C5 · 6](findings/C5.md#c5-6) | `4dfebcd` | 5 | 30/40 | 23/40 (5, 2, 4, 5, 7) | 5/9 |
+| 2026-12-14 | Δv-to-target, squared, 10 decisions, **trained on the exact coast** (`--coast kepler`), link 5's control | [C5 · 8](findings/C5.md#c5-8) | `94028ad` | 5 | 35/40 | 26/40 (4, 7, 3, 7, 5) | 4/5 |
 
 The commit is the one the arm trained on, as its link states.
 
@@ -135,15 +136,19 @@ L5–L8; the other lessons sit in the chains they came from.
   stable near miss, though the reward halves the decaying orbit: 10/40 end decaying (link 5:
   2), and on target falls to 23/40 (link 6). Gate 0a is not met (3, 5, 6 of 8 on seeds 1–3 in
   link 5). Links 1–6 coast on Verlet steps; flown with the exact two-body coast instead, link
-  5's policies give the same 28/40, all 40 outcomes agreeing (link 7).
+  5's policies give the same 28/40, all 40 outcomes agreeing (link 7). Trained on that coast,
+  link 5's setup gives 26/40 on target and 35/40 stable on 5 seeds, at about a third of the
+  time; the shortfall is the 70 km failure, mostly in one seed, and every outcome agrees
+  under Verlet (link 8).
 - **Best,** by the pooled count: `dv` reward, squared encoding, 10 decisions: 38/40 stable and
   28/40 on target on seeds 1–5 (link 5). On seeds 1–3, the gate's, cap 5 does better: 16/24
   against 14/24 (link 4).
 - **Next:** squared and cap 10 become the defaults; "done" as its own output stays off (link
-  6). Then the σ schedule, or a clock in the observation (for the owner). Arms train with
-  `--coast kepler` from now on, each cross-checked with Verlet, one audit seed per arm also
-  trained with Verlet, and a full Verlet re-run if they disagree (the owner, 2026-12-14; C5,
-  Open). Then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
+  6). The next arm is a clock in the observation (the owner, 2026-12-14; #91). Arms train with
+  `--coast kepler`, each cross-checked with Verlet, one audit seed per arm also trained with
+  Verlet, and a full Verlet re-run if they disagree (the owner, 2026-12-14; C5, Open). Link
+  8's P2 failed, so whether it stands as the clock arm's control is for the owner first (C5,
+  Open, after link 8). Then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
@@ -196,6 +201,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [5](findings/C5.md#c5-5) | scored, 6/6 held | 10 decisions instead of 5: 28/40 on target, 38/40 stable (per seed −3 … +4). Seed 1 runs out of the 4000 s window; start 424249 fails in every run. Gate 0a not met (3, 5, 6 of 8). |
 | [6](findings/C5.md#c5-6) | scored, 5/9 held | "Done" as its own output: the policy stops again (32/40 episodes), but short of the band: 23/40 on target, 30/40 stable, 5 gained and 10 lost against link 5. 10/40 end decaying (link 5: 2), 7 of them stops at a 68–70 km periapsis, which the reward halves but the stop, following Δv still needed, doesn't separate. The flag stays off. Gate 0a not met (5, 2, 4 of 8). |
 | [7](findings/C5.md#c5-7) | scored, 3/3 held | Link 5's policies flown with the exact two-body coast (`--coast kepler`) instead of Verlet steps: the same 28/40 on target (3, 5, 6, 7, 7), all 40 outcomes agree, apsides at most 1.01 km apart. No training. The coast is named as a config from here on. |
+| [8](findings/C5.md#c5-8) | scored, 4/5 held | Link 5's setup trained on the exact coast, 5 seeds: 26/40 on target (4, 7, 3, 7, 5) and 35/40 stable, against 28 and 38; P2 (≥ 36 stable) refuted. All 5 misses below stable decay at a 66.8–68.6 km periapsis, 4 of them in seed 3. The Verlet cross-check agrees in 40/40. 13/40 end on "done" (link 5: 1/40). About 20.5 minutes per seed, against ~65. Gate 0a not met (4, 7, 3 of 8). Whether it stands as the control is the owner's call. |
 
 ## Lessons
 | lesson | from | one line |
