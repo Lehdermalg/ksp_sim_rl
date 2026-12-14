@@ -140,9 +140,10 @@ L5–L8; the other lessons sit in the chains they came from.
   28/40 on target on seeds 1–5 (link 5). On seeds 1–3, the gate's, cap 5 does better: 16/24
   against 14/24 (link 4).
 - **Next:** squared and cap 10 become the defaults; "done" as its own output stays off (link
-  6). Then the σ schedule, or a clock in the observation (for the owner), trained with
-  either coast, the exact one about twice as fast (link 7). Then a pilot that turns, flying the
-  helmsman's orders (Gate 0p, #63).
+  6). Then the σ schedule, or a clock in the observation (for the owner). Arms train with
+  `--coast kepler` from now on, each cross-checked with Verlet, one audit seed per arm also
+  trained with Verlet, and a full Verlet re-run if they disagree (the owner, 2026-12-14; C5,
+  Open). Then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index

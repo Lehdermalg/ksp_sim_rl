@@ -245,8 +245,48 @@ def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_ma
     return out
 
 
+EVAL_SECTIONS = ("fixed_grazing", "hardest")
+
+
+def compare_coasts(result: dict, other: dict) -> dict:
+    """The cross-check of one evaluation against the same weights flown with another coast
+    (C5, the training-coast protocol): on target and stable per section under each coast, the
+    episodes whose outcome differs as [section, index, this outcome, other outcome], and the
+    largest apsis gaps (km) over the episodes where both coasts end on an orbit."""
+    this_coast, other_coast = result["hardest"]["coast"], other["hardest"]["coast"]
+    counts = {c: {} for c in (this_coast, other_coast)}
+    differ, d_apo, d_peri = [], [], []
+    for name in EVAL_SECTIONS:
+        a, b = result[name], other[name]
+        for coast, r in ((this_coast, a), (other_coast, b)):
+            counts[coast][name] = {"on_target": r["on_target_orbits"], "stable": r["stable_orbits"],
+                                   "episodes": r["episodes"]}
+        for k, (x, y) in enumerate(zip(a["per_episode"], b["per_episode"])):
+            if x["outcome"] != y["outcome"]:
+                differ.append([name, k, x["outcome"], y["outcome"]])
+            if None not in (x["apoapsis_km"], y["apoapsis_km"], x["periapsis_km"], y["periapsis_km"]):
+                d_apo.append(abs(x["apoapsis_km"] - y["apoapsis_km"]))
+                d_peri.append(abs(x["periapsis_km"] - y["periapsis_km"]))
+    return {"other_coast": other_coast, "counts": counts, "outcomes_differ": differ,
+            "episodes_compared": sum(result[n]["episodes"] for n in EVAL_SECTIONS),
+            "max_abs_d_apoapsis_km": round(max(d_apo), 2) if d_apo else None,
+            "max_abs_d_periapsis_km": round(max(d_peri), 2) if d_peri else None}
+
+
+def print_cross_check(cc: dict, this_coast: str, log=_log) -> None:
+    h = {c: cc["counts"][c]["hardest"] for c in cc["counts"]}
+    o = cc["other_coast"]
+    log(f"cross-check, {this_coast} against {o}: hardest on target {h[this_coast]['on_target']} / "
+        f"{h[o]['on_target']}, stable {h[this_coast]['stable']} / {h[o]['stable']}; outcomes differ in "
+        f"{len(cc['outcomes_differ'])} of {cc['episodes_compared']}; max |d apoapsis| "
+        f"{cc['max_abs_d_apoapsis_km']} km, |d periapsis| {cc['max_abs_d_periapsis_km']} km")
+    if cc["outcomes_differ"]:
+        log(f"WARNING: outcomes differ between coasts: {cc['outcomes_differ']}")
+
+
 def print_evaluation(result: dict, log=_log) -> None:
-    for name, r in result.items():
+    for name in EVAL_SECTIONS:
+        r = result[name]
         lo, med, hi = r["dv_spent_mps"]
         log(f"{name}: {r['stable_orbits']}/{r['episodes']} stable, {r['on_target_orbits']}/{r['episodes']} "
             f"on target; dV spent {lo:.1f}/{med:.1f}/{hi:.1f} m/s (min/median/max); {r.get('coast')} coast")
@@ -274,7 +314,8 @@ def main(argv=None) -> int:
     p.add_argument("--env-seed", type=int)
     p.add_argument("--sigma", type=float)
     p.add_argument("--coast", choices=COASTS,
-                   help="verlet (default, links 1-5) or kepler: the exact orbit above the atmosphere")
+                   help="verlet (default, links 1-6) or kepler: the exact orbit above the atmosphere. "
+                        "A kepler evaluation is cross-checked with verlet (eval-helmsman-coast-verlet.json)")
     p.add_argument("--evaluate-only", action="store_true", help="evaluate latest.weights.h5 in --run-dir")
     args = p.parse_args(argv)
 
@@ -300,10 +341,18 @@ def main(argv=None) -> int:
         model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
                                      action_dim=action_dim(config.done_output))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
-    result = evaluate(model, dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
-                      done_output=config.done_output, coast=config.coast)
-    _replace_json(result, os.path.join(args.run_dir, eval_name))
+    flown = dict(dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
+                 done_output=config.done_output)
+    result = evaluate(model, coast=config.coast, **flown)
     print_evaluation(result)
+    if config.coast == "kepler":
+        # The training-coast protocol (C5): every evaluation flown with the exact coast is
+        # cross-checked by the same weights flown with Verlet steps, written alongside.
+        other = evaluate(model, coast="verlet", **flown)
+        _replace_json(other, os.path.join(args.run_dir, "eval-helmsman-coast-verlet.json"))
+        result["cross_check"] = compare_coasts(result, other)
+        print_cross_check(result["cross_check"], config.coast)
+    _replace_json(result, os.path.join(args.run_dir, eval_name))
     return 0
 
 

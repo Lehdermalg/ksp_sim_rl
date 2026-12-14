@@ -210,6 +210,70 @@ class TestEvaluateWithAnotherCoast(unittest.TestCase):
             self.assertEqual(other["hardest"]["episodes"], 8)
             self.assertEqual(json.load(open(os.path.join(run_dir, "config.json")))["coast"], "verlet")
 
+    def test_a_kepler_run_is_cross_checked_with_verlet(self):
+        import json
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "2", "--seed", "1",
+                     "--coast", "kepler"])
+            own = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            other = json.load(open(os.path.join(run_dir, "eval-helmsman-coast-verlet.json")))
+            self.assertEqual((own["hardest"]["coast"], other["hardest"]["coast"]), ("kepler", "verlet"))
+            cc = own["cross_check"]
+            self.assertEqual(cc["other_coast"], "verlet")
+            self.assertEqual(cc["episodes_compared"], 9)
+            for coast, r in (("kepler", own), ("verlet", other)):
+                for name in th.EVAL_SECTIONS:
+                    self.assertEqual(cc["counts"][coast][name]["on_target"], r[name]["on_target_orbits"])
+                    self.assertEqual(cc["counts"][coast][name]["stable"], r[name]["stable_orbits"])
+            self.assertEqual(cc, th.compare_coasts({k: own[k] for k in th.EVAL_SECTIONS}, other))
+            self.assertNotIn("cross_check", other)
+
+    def test_a_verlet_run_is_not_cross_checked(self):
+        import json
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "2", "--seed", "1"])
+            self.assertNotIn("cross_check", json.load(open(os.path.join(run_dir, "eval-helmsman.json"))))
+            self.assertFalse(os.path.exists(os.path.join(run_dir, "eval-helmsman-coast-verlet.json")))
+
+
+class TestCompareCoasts(unittest.TestCase):
+    """The cross-check's comparison on two hand-made evaluations."""
+
+    @staticmethod
+    def result(coast, outcomes, apsides):
+        sections = {}
+        for name, outs, aps in (("fixed_grazing", outcomes[:1], apsides[:1]), ("hardest", outcomes[1:], apsides[1:])):
+            eps = [{"outcome": o, "apoapsis_km": a, "periapsis_km": p} for o, (a, p) in zip(outs, aps)]
+            sections[name] = {"episodes": len(eps), "coast": coast,
+                              "on_target_orbits": sum(o == "on_target" for o in outs),
+                              "stable_orbits": sum(o in ("on_target", "stable") for o in outs),
+                              "per_episode": eps}
+        return sections
+
+    def test_disagreements_and_gaps(self):
+        from ksp_sim.rl.train_helmsman import compare_coasts
+        a = self.result("kepler", ["on_target", "on_target", "stable", "crashed", "decaying"],
+                        [(75.0, 74.0), (76.0, 73.0), (90.0, 72.0), (None, None), (71.0, 66.0)])
+        b = self.result("verlet", ["on_target", "stable", "stable", "crashed", "on_target"],
+                        [(75.1, 74.0), (81.2, 73.0), (90.0, 71.5), (None, None), (72.0, 70.5)])
+        cc = compare_coasts(a, b)
+        self.assertEqual(cc["other_coast"], "verlet")
+        self.assertEqual(cc["outcomes_differ"], [["hardest", 0, "on_target", "stable"],
+                                                 ["hardest", 3, "decaying", "on_target"]])
+        self.assertEqual(cc["episodes_compared"], 5)
+        self.assertEqual(cc["counts"]["kepler"]["hardest"], {"on_target": 1, "stable": 2, "episodes": 4})
+        self.assertEqual(cc["counts"]["verlet"]["hardest"], {"on_target": 1, "stable": 3, "episodes": 4})
+        self.assertEqual((cc["max_abs_d_apoapsis_km"], cc["max_abs_d_periapsis_km"]), (5.2, 4.5))
+
+    def test_agreement(self):
+        from ksp_sim.rl.train_helmsman import compare_coasts
+        a = self.result("kepler", ["on_target", "crashed"], [(75.0, 74.0), (None, None)])
+        b = self.result("verlet", ["on_target", "crashed"], [(75.0, 74.0), (None, None)])
+        cc = compare_coasts(a, b)
+        self.assertEqual((cc["outcomes_differ"], cc["max_abs_d_apoapsis_km"]), ([], 0.0))
+
 
 if __name__ == "__main__":
     unittest.main()
