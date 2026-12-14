@@ -521,6 +521,7 @@ class TestObserveClock(unittest.TestCase):
         ep.ship.crashed = True
         np.testing.assert_array_equal(ep.observe(), np.zeros(OBS_DIM + 1))
 
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
     def test_clock_trains_evaluates_and_reloads(self):
         """A twelve-input run trains, records the flag, and --evaluate-only rebuilds the
         twelve-input model from its config (the weights would not load into eleven)."""
