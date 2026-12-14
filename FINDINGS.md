@@ -190,7 +190,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | lesson | from | one line |
 |---|---|---|
 | [L1](findings/C1.md#l1) | C1 | The reward drives the curriculum and σ, so a reward comparison is not one variable. |
-| [L2](findings/C1.md#l2) | C1 | A wide reward is found but doesn't separate; a narrow one separates but isn't found from far. Near 70 km, no width separates. |
+| [L2](findings/C1.md#l2) | C1, C5 | A wide reward is found but doesn't separate; a narrow one separates but isn't found from far. Near 70 km, no width separates. Promoted to a rule in CLAUDE.md, Results (#70). |
 | [L3](findings/C2.md#l3) | C2 | Controller fixes come from sweeping dt and starting states; the sweeps belong in the tests. |
 | [L4](findings/C3.md#l4) | C3 | "Can RL do it cheaper?" needs a scripted bar in the same simulator and a reward that values the saving. |
 | [L5](findings/C4.md#l5) | C4 | A review script imports the installed package: check `ksp_sim.__file__`. |
