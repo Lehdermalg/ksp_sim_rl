@@ -334,8 +334,6 @@ roadmap a year or more.
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
-- 2026-12-14: estimates, in active days per gate, are written as predictions and scored at
-  each gate (*Estimates, scored at each gate*).
 - 2026-12-12: Gate 0p compares total Δv spent per episode (`dv_spent_mps`) from the same
   starts with the exact executor's reference, reports decisions, and is evaluated on the
   scripted helmsman's orders (#63 review).
