@@ -27,7 +27,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (ACTION_DIM, DECISIONS_MAX, DV_ENCODINGS, OBS_DIM, REWARDS, HelmsmanEpisode,
+from ksp_sim.helmsman import (DECISIONS_MAX, DV_ENCODINGS, OBS_DIM, REWARDS, HelmsmanEpisode, action_dim,
                               dv_to_target_mps)
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
@@ -37,7 +37,7 @@ GRAZING = {"start_alt_m": 75.0e3, "start_other_apsis_alt_m": 0.0}
 EVAL_SEED = 424242  # Gate 0a's evaluation seeds: 424242-424249
 
 METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_dv_mps", "outcomes",
-                 "policy_loss", "value_loss", "seconds"]
+                 "policy_loss", "value_loss", "seconds", "ended_by"]
 
 
 @dataclass
@@ -46,11 +46,12 @@ class HelmsmanConfig:
     reward: str = "k10"            # "k10" (C5 link 2) | "dv": delta-v to target (#40)
     dv_encoding: str = "linear"    # u1 -> delta-v: "linear" (links 2-3) | "squared" (#75 review)
     decisions_max: int = DECISIONS_MAX  # orders per episode; 5 in links 2-4
+    done_output: bool = False      # "done" as a fourth output, u1 delta-v only (C5, the "done" arm)
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
     env_seed: int = 0              # episode seeds are env_seed + 1000 * epoch + episode
-    sigma: float = 0.05            # constant exploration noise on each of the 3 actions
+    sigma: float = 0.05            # constant exploration noise on each action number
     discount_factor: float = 0.99
     gae_lambda: float = 0.95
     ppo_clip: float = 0.2
@@ -76,11 +77,11 @@ def start_kwargs(start: str) -> dict:
 
 
 def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear",
-                decisions_max: int = DECISIONS_MAX) -> HelmsmanEpisode:
+                decisions_max: int = DECISIONS_MAX, done_output: bool = False) -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
     return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding,
-                                            decisions_max=decisions_max)
+                                            decisions_max=decisions_max, done_output=done_output)
 
 
 def policy_forward(model, obs):
@@ -90,10 +91,11 @@ def policy_forward(model, obs):
 
 def collect(model, config: HelmsmanConfig, epoch: int, rng):
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
-    returns, decisions, dvs, outcomes = [], [], [], []
+    returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
     for k in range(config.episodes_per_epoch):
         ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward,
-                         dv_encoding=config.dv_encoding, decisions_max=config.decisions_max)
+                         dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
+                         done_output=config.done_output)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -114,6 +116,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         decisions.append(ep.decisions)
         dvs.append(float(ep.ship.dv_spent_mps))
         outcomes.append(ep.outcome)
+        ended_by.append(ep.ended_by)
 
     advantages = np.concatenate(adv_b)
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
@@ -125,6 +128,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         "mean_return": float(np.mean(returns)), "max_return": float(np.max(returns)),
         "mean_decisions": float(np.mean(decisions)), "mean_dv_mps": float(np.mean(dvs)),
         "outcomes": {k: outcomes.count(k) for k in sorted(set(outcomes))},
+        "ended_by": {k: ended_by.count(k) for k in sorted(set(ended_by))},
     }
     return batch, stats
 
@@ -141,7 +145,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
     tf.keras.utils.set_random_seed(config.seed)
     rng = np.random.default_rng(config.seed)
     model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
-                                 action_dim=ACTION_DIM)
+                                 action_dim=action_dim(config.done_output))
     optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7,
                                          clipnorm=config.clipnorm)
     json.dump(config.to_dict(), open(os.path.join(run_dir, "config.json"), "w"), indent=2)
@@ -177,7 +181,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
         row = {"epoch": epoch, **{k: stats[k] for k in ("mean_return", "max_return", "mean_decisions",
                                                          "mean_dv_mps")},
                "outcomes": json.dumps(stats["outcomes"]), "policy_loss": float(np.mean(p_losses)),
-               "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2)}
+               "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2),
+               "ended_by": json.dumps(stats["ended_by"])}
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
@@ -185,7 +190,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             _replace_weights(model, os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
         log(f"epoch {epoch:4d} | return {row['mean_return']:+.3f} (max {row['max_return']:+.3f}) "
             f"| decisions {row['mean_decisions']:.2f} | dv {row['mean_dv_mps']:6.1f} m/s "
-            f"| loss {row['policy_loss']:+.4f}/{row['value_loss']:.4f} | {stats['outcomes']} | {row['seconds']:.0f}s")
+            f"| loss {row['policy_loss']:+.4f}/{row['value_loss']:.4f} | {stats['outcomes']} "
+            f"| ended by {stats['ended_by']} | {row['seconds']:.0f}s")
     return row
 
 
@@ -206,20 +212,23 @@ def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
             # how far the final orbit is from the target, in delta-v (#40); recorded for every
             # reward, so k10 and dv runs compare on one scale. Evaluation only.
             "dv_to_target_mps": None if s.crashed else round(dv_to_target_mps(s, ep.planet, ep.target_alt_m), 2),
-            "decisions": ep.decisions,
+            "decisions": ep.decisions, "ended_by": ep.ended_by,
             "burns": [{"t_s": round(t, 1), "ordered_mps": round(float(o), 1), "delivered_mps": round(float(d), 1)}
                       for t, o, d in ep.burns]}
 
 
-def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_max: int = DECISIONS_MAX) -> dict:
+def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_max: int = DECISIONS_MAX,
+             done_output: bool = False) -> dict:
     """Fixed grazing start (1 episode: deterministic) and Gate 0a's evaluation: the hardest start
     distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s.
-    `dv_encoding` and `decisions_max` must be the ones the policy trained with (its config's)."""
+    `dv_encoding`, `decisions_max` and `done_output` must be the ones the policy trained with
+    (its config's)."""
     out = {}
     for name, start, n in (("fixed_grazing", "grazing", 1), ("hardest", "hardest", episodes)):
         eps = []
         for k in range(n):
-            ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding, decisions_max=decisions_max)
+            ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding, decisions_max=decisions_max,
+                             done_output=done_output)
             vf = ep.ship.norm_velocity_mps / ep.planet.orbital_velocity_mps(ep.ship.current_alt_m)
             eps.append(episode_summary(fly_deterministic(model, ep), vf))
         dv = [e["dv_spent_mps"] for e in eps]
@@ -238,7 +247,7 @@ def print_evaluation(result: dict, log=_log) -> None:
             orders = ", ".join(f"{b['delivered_mps']:.1f}@{b['t_s']:.0f}s" for b in e["burns"])
             log(f"  start {e['start_vf']:.3f} v_circ | {e['outcome']:9s} | apo/peri {e['apoapsis_km']}/"
                 f"{e['periapsis_km']} km | dV {e['dv_spent_mps']:.1f} | to target {e['dv_to_target_mps']} | "
-                f"{e['decisions']} decisions | burns {orders}")
+                f"{e['decisions']} decisions, ended by {e['ended_by']} | burns {orders}")
 
 
 def main(argv=None) -> int:
@@ -250,6 +259,8 @@ def main(argv=None) -> int:
     p.add_argument("--dv-encoding", choices=DV_ENCODINGS,
                    help="u1 -> delta-v above the dead zone: linear (links 2-3) or squared (#75 review)")
     p.add_argument("--decisions-max", type=int, help=f"orders per episode (default {DECISIONS_MAX})")
+    p.add_argument("--done-output", action="store_true", default=None,
+                   help='"done" as a fourth output; u1 orders delta-v only, with no dead zone')
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)
@@ -262,7 +273,7 @@ def main(argv=None) -> int:
         from ksp_sim.rl import model as rl_model
         config = HelmsmanConfig(**json.load(open(os.path.join(args.run_dir, "config.json"))))
         model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
-                                     action_dim=ACTION_DIM)
+                                     action_dim=action_dim(config.done_output))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
     else:
         overrides = {k: v for k, v in vars(args).items()
@@ -272,9 +283,10 @@ def main(argv=None) -> int:
         train(config, args.run_dir)
         from ksp_sim.rl import model as rl_model
         model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
-                                     action_dim=ACTION_DIM)
+                                     action_dim=action_dim(config.done_output))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
-    result = evaluate(model, dv_encoding=config.dv_encoding, decisions_max=config.decisions_max)
+    result = evaluate(model, dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
+                      done_output=config.done_output)
     _replace_json(result, os.path.join(args.run_dir, "eval-helmsman.json"))
     print_evaluation(result)
     return 0
