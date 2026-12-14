@@ -265,6 +265,93 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **KSP2:** not planned. Its development has stalled, and its RPC port
   ([krpc2](https://github.com/krpc/krpc2)) is archived, with nobody actively developing it. KSA (Side stage K) is the successor target instead.
 
+## Estimates, scored at each gate
+Estimates are predictions, so they follow CLAUDE.md's "predict, then run": written before the
+work, scored when a gate is met, and never edited afterwards. Over time, the scored rows say
+how fast the project really moves, and whether it speeds up or slows down.
+
+**The unit is the active day:** a calendar day (UTC) with at least one merge commit on
+`main`'s first-parent line. It counts days, not hours: an evening with one merge is a day. That
+makes it coarse, but anyone can count it from git, the same way every time.
+- **Stage 0's gates** count every active day, except days whose only merges come from a
+  parallel or later stage's branches (`stage-1/` … `stage-4/`, `k0/`, `k1/`, `d0/` … `d2/`,
+  `b3/` … `b6/`).
+- **Every other gate** counts the days with a merge from its own stage's branches.
+- **Squash and rebase merges leave no merge commit,** so the command does not see them. None
+  has been used: every PR so far reached `main` in a merge commit, its own or another's (#54
+  and #55 came in through #56's, #69 through #64's; GitHub lists #54's head, with one parent,
+  as its "merge commit"). If one is ever used, the scoring PR adds its day by hand, under the
+  stage its branch names, and says so.
+
+Stage 0's days in a range, here from 2026-12-14 through a gate's tag date:
+```sh
+TZ=UTC git log origin/main --merges --first-parent \
+    --since="2026-12-14 00:00:00 +0000" --until="<tag date> 23:59:59 +0000" \
+    --date=short-local --format='%cd %s' \
+  | grep -vE 'from [^/ ]+/(stage-[1-4]|k[01]|d[0-2]|b[3-6])/' | cut -d' ' -f1 | sort -u | wc -l
+```
+The range is inclusive: both its first and its last day count. A day on which one gate is tagged
+and the next one's counting starts counts for both. For another gate, keep its own prefix with
+`grep -E` instead.
+
+**The pace the first estimates rest on:**
+- 2026-12-08 to 2026-12-13: 6 active days, 39 merged PRs in 36 merge commits.
+- In those days, the vehicle was fixed and the physics frozen (C2), and the flat agent was tried
+  over 12 links and paused (C1).
+- The layered agent went from its first learned helmsman, 1/24 on target (C5 link 2,
+  2026-12-12), to 28/40 (link 5, 2026-12-13).
+
+Later stages have more unknowns, so their estimates are discounted further from that pace, and
+their confidence is lower.
+
+**Written 2026-12-14** by the cloud Claude session at `main` = `afbeab6` (#79), and revised in
+its review; they stand from the date the owner merged them.
+
+| gate | estimate, active days | counted from | cumulative from 2026-12-14, serial path | confidence | what decides it | scored |
+|---|---|---|---|---|---|---|
+| Gate 0a | 2–5 | 2026-12-14 | 2–5 | moderate | Seeds 1–3 need +3, +1, +0 episodes on target (C5 link 5): 2–4 more arms. The seed-to-seed spread (±4 of 40) is as large as the gains. | |
+| Gate 0p | 3–7 | Gate 0a's tag | 5–12 | moderate | A scripted pilot that turns is engineering. The risk: the helmsman relies on the exact executor and needs retraining. | |
+| Gate 0b | 5–15 | Gate 0p's tag | 10–27 | low | The atmosphere and the long horizon broke C1. The layered agent is untested on the ascent. | |
+| Gate 1 | 5–15 | its first `stage-1/` merge | parallel | low | KSP runs in real time on the owner's machine, so this stage costs the owner's hands-on time more than agent time. | |
+| Gate K | 3–10 | Gate 1's tag | parallel | very low | How mature KSA's modding is by then. The K0 survey alone: 1–2. | |
+| D0 and D1, KSPDG (Side stage D) | 3–8 | its first `d0/` merge after the roadmap PR that adds Side stage D (a `process/` branch, so it starts no clock) | parallel | low | Installing KSPDG and timing it is small; a scripted relative-motion agent that beats KSPDG's examples is the work. Real-time KSP makes every evaluation slow. | |
+| Gate D, KSPDG | 10–25 after D1 | Gate 1's and B5's tags, whichever is later | parallel | very low | Whether a learned layer beats D1 at all; the 2026 challenge was won without one. | |
+| Gate B (B3–B6) | 20–50 | its first `b3/` … `b6/` merge | parallel | low | Each skill repeats Stage 0's path at a smaller scale; landing and docking are the hard ones. B1 and B2 are Stage 0's work. | |
+| Gate 2 | 15–30 | Gate 0b's or Gate 1's tag, whichever is later | 25–57, if Gate 1 is tagged by Gate 0b; later if not | low | A rocket built from a description, guidance robust across designs, and ≥ 3 designs flown in KSP. | |
+| Gate 3 | 20–60 | Gate 2's tag | 45–117 | very low | Research risk. It may end in a finding that Stage 2's controller is enough; that still scores the gate. | |
+| Gate 4 | 30–90 | Gate 3's tag | 75–207 | a guess | Open-ended. | |
+
+**The cumulative column** adds each estimate to the one before it, low ends and high ends
+separately, along the serial path Gate 0a → 0p → 0b → 2 → 3 → 4: 2–5, 5–12 (+3–7), 10–27
+(+5–15), 25–57 (+15–30), 45–117 (+20–60), 75–207 (+30–90). It assumes the parallel stages (1,
+K, D, B) finish before the serial gate that waits on them. Gate 2 waits on Gate 1, so if Gate 1
+is tagged after Gate 0b, every cumulative figure from Gate 2 on moves later by that gap. No
+slack is added.
+
+**Scoring:**
+- The PR that tags a gate fills in its `scored` cell: the count of active days, the command's
+  date range, and **held** (inside the range) or **refuted** (outside), with the main reason
+  in one line.
+- The PR also adds the ratio of actual to the range's midpoint to the slope line below. Above 1
+  is slower than estimated.
+- **Re-estimates never overwrite a row.** A new estimate is a dated line under the table, with
+  its reason. The old row stays, like a refuted link in `FINDINGS.md`.
+- **If two gates in a row score outside their range in the same direction,** re-estimate every
+  gate not yet met, using the measured ratio.
+
+**Slope** (actual / midpoint, per scored gate): none scored yet.
+
+**In calendar terms**, two conversions:
+- **At the measured pace,** 7 active days in 7 calendar days (2026-12-08 to 2026-12-14), the
+  serial path is calendar days one for one: Stage 0 (Gate 0b) in 10–27 days, Gate 4 in 75–207
+  days, about 2½–7 months.
+- **At an assumed sustainable pace of two active days a week,** Stage 0 takes 5–14 weeks
+  (roughly 1–3 months), and Gate 4 takes 38–104 weeks (roughly 9 months to 2 years). This is
+  an assumption, not a measurement. The reasons: the first week was a start-up burst, with
+  several agent sessions working in parallel and the owner merging every day; every PR waits
+  for the owner's merge; and from Stage 1 on, KSP runs in real time on the owner's machine.
+  The slope line will replace the assumption once gates are scored.
+
 ## Open questions
 - **Stage 1 tooling:** kRPC directly, or kRPC with MechJeb (KRPC.MechJeb) as a reference autopilot?
 - **Where does control live?** Can an external controller close an attitude loop over kRPC, or
