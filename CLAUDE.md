@@ -14,7 +14,7 @@ The long-term goal (any rocket in KSP, through kRPC) and its stages are in `ROAD
 - **Labels** place issues and PRs on the roadmap (`ROADMAP.md`):
   - a stage: `stage-0` … `stage-4`;
   - a skill: `b1` … `b6`;
-  - a side stage: `k0`, `k1`;
+  - a side stage: `k0`, `k1`, `d0`, `d1`, `d2`;
   - or `process`.
 
   Every issue gets at least one, and its PR carries the same labels.

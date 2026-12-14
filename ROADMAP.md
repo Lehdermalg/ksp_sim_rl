@@ -17,8 +17,8 @@ file records where we are going and what we would need to see before taking the 
   `FINDINGS.md` chain that caused it. Dropped or reordered stages stay listed under *Changes*
   with the reason.
 - **Labels and branch names follow the stages:** `stage-N`, `bN` for Track B skills, `k0`/`k1`,
-  `d0`/`d1`/`d2`, `process`. The issue list filters against this file, and a branch name says where its work
-  belongs (CLAUDE.md, Branches and merging).
+  `d0`/`d1`/`d2`, `process`. The issue list filters against this file, and a branch name says
+  where its work belongs (CLAUDE.md, Branches and merging).
 - **A met gate is a git tag** (`gate-0a`, …) on the commit it was measured on, so every gate
   can be reproduced.
 
@@ -232,30 +232,46 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 
 ## Side stage D: KSPDG, a validator we don't control
 [KSPDG](https://github.com/mit-ll/spacegym-kspdg) (Kerbal Space Program Differential Games) is
-MIT Lincoln Laboratory's open-source (MIT licence) suite of orbital challenge problems, played in
-KSP1 through kRPC. It is the base of the annual AIAA SciTech "Capture the Satellite" challenge.
+an open-source (MIT licence) suite of orbital challenge problems, played in KSP1 through kRPC.
+Its README says only "© 2024 Massachusetts Institute of Technology"; it comes from MIT Lincoln
+Laboratory ("The MIT-LL hosted the Kerbal Space Program Differential Game challenge (KSPDG)",
+[arXiv 2404.00413](https://arxiv.org/abs/2404.00413), section 2.1). Its README shows how to
+"evaluate agents for scoring purpose in the AIAA SciTech 2024 Challenge". The later "Capture the Satellite" competitions, "a
+collaboration between AIAA and MIT Lincoln Laboratory", are "based on the Kerbal Space Program"
+([Aerospace America](https://aerospaceamerica.aiaa.org/institute/gotcha-students-capture-malfunctioning-satellite-in-spacecraft-control-exercise/),
+2026-01-16); that article does not name KSPDG.
 - **Status, checked 2026-12-14 (time-sensitive, recheck before relying on it):**
   - **Scenario groups:** pursuit-evasion (`pe1`), lady-bandit-guard (`lbg1`) and
     sun-blocking (`sb1`). Some environments are private-source and need the full install,
     with Julia.
   - **Needs:**
-    - KSP1 1.12.5 with the Making History expansion; the owner has both (2026-12-14);
+    - KSP1 1.12.5, the README's installer (`setup_kerbal_space_program_1.12.5.03190…`), with
+      the Making History expansion; the owner has both (2026-12-14);
     - the full kRPC (0.5.4 when checked);
     - PhysicsRangeExtender.
 
-    Written on macOS; partly tested on Ubuntu.
-  - **Action:** a burn vector and a duration, `[x, y, z, seconds]`, in the body frame or one
-    of two orbital frames. That is close to a helmsman's order (#59), with KSPDG executing it.
+    Written on macOS; partly tested on Ubuntu 18.04.
+  - **Action:** a thrust command held for a duration, not a Δv. `burn_vec` is
+    `[x, y, z, seconds]`:
+    - `vec_type` 0 gives the vector as throttle values, 1 as thrust in N;
+    - `ref_frame` 0 is the agent vessel's right-handed body frame, 1 `rhcbci` (celestial-body
+      centred inertial) and 2 `rhntw` (the orbital NTW frame).
+
+    Converting a helmsman's Δv order (#59) into this thrust-and-duration command is part of
+    D1. Whether the command behaves like our exact executor is checked in D0.
   - **Scoring:** `kspdg-evaluate` reports:
     - closest approach;
     - fuel used per agent;
     - a distance-speed product;
     - a weighted score.
 - **The competition record:**
-  - 2026: won by a team that "did not rely on an AI approach but used classical orbital
-    mechanics" ([Aerospace America](https://aerospaceamerica.aiaa.org/institute/gotcha-students-capture-malfunctioning-satellite-in-spacecraft-control-exercise/)).
-  - 2024: 2nd place went to an LLM agent, whose authors judge KSPDG unsuited to RL training
-    ([arXiv 2404.00413](https://arxiv.org/abs/2404.00413)): KSP runs in real time.
+  - 2026 (SciTech 2026, the third Capture the Satellite): "the winning team did not rely on an
+    AI approach but used classical orbital mechanics" (Aerospace America, above).
+  - 2024: an LLM agent "was ranked 2nd in the KSPDG challenge" (arXiv 2404.00413). Its authors
+    judge KSPDG unsuited to RL training: the KSP engine "lacks the capacity for the parallel,
+    accelerated, and headless operations essential for extensive faster-than-real-time RL
+    training". KSPDG's README agrees: it provides "evaluations environments, _NOT_ training
+    environments".
 
 **Why it is worth a side stage:**
 - **It is a validator we don't write.** Its scenarios, evaluator and score were fixed by
@@ -267,13 +283,32 @@ KSP1 through kRPC. It is the base of the annual AIAA SciTech "Capture the Satell
   where it pays.
 
 **Steps:**
-- **D0, now, small, on the owner's machine:**
-  - install KSPDG beside KSP, pinning its version and the kRPC version;
-  - run the "Hello KSPDG" pursuit example and `kspdg-evaluate` on one `pe1` scenario;
-  - record:
+- **D0, now, small, on the owner's machine.** The owner runs every install; KSPDG and its
+  dependencies are downloaded code (CLAUDE.md, Security).
+  - **Its own virtualenv, in its own directory** outside this repository. KSPDG is installed
+    from a pinned commit, not `@main`, and the kRPC Python package is pinned to the kRPC
+    server's version. The pins are recorded with the finding.
+  - **The light-weight install only.** `pe1` is open source and needs nothing more. The
+    private-source environments need the full install and Julia (`kspdg-install-julia-deps`,
+    and juliaup through `curl … | sh`); D0 skips them.
+  - **Before the first run, check what `kspdg-evaluate` sends, and to whom.** The README says
+    agents "are evaluated locally on particapants' own computers", that results go to "a
+    `results/` directory in the working directory", and that "This results file will then be
+    sent to the authentication and scoreboard server for official ranking"; the upload
+    instructions "WILL BE EMAILED TO PARTICIPANTS". Its config holds a "user name and pass key
+    for authentication on the public leaderboard", and the results file carries `user_id` and
+    `user_key`. Read `kspdg-evaluate`'s code at the pinned commit for network calls. If it sends anything by
+    default, turn that off for D0.
+  - **No pass key, user key or token goes into this repository.** D0's config uses placeholder
+    values, and a results file quoted in a finding has `user_id` and `user_key` removed.
+  - **Run** the "Hello KSPDG" pursuit example and `kspdg-evaluate` on one `pe1` scenario.
+  - **Record:**
     - the wall-clock time of an episode;
     - the kRPC command loop's latency (Stage 1 measures the same loop first);
-    - whether the scenarios are coplanar, i.e. how far a 2-D model can go.
+    - whether the scenarios are coplanar, i.e. how far a 2-D model can go;
+    - whether one thrust-and-duration command gives the Δv our exact executor would;
+    - which way `weighted_score` is better, from the evaluation code at the pinned commit (the
+      README does not say).
 
   It needs nothing from Stage 0's learning work. Record the result as a finding.
 - **D1, a scripted agent:** classical relative-motion guidance for `pe1`, scored with
@@ -289,6 +324,13 @@ KSP1 through kRPC. It is the base of the annual AIAA SciTech "Capture the Satell
 **Gate D:**
 - **Scenarios:** named before the runs, scored with `kspdg-evaluate`, and reported with
   KSPDG's version, the scenarios and the seeds (CLAUDE.md, Results).
+- **Metric:** `kspdg-evaluate`'s `weighted_score`, in the direction D0 reads from the
+  evaluation code. Gate D is not run until that direction is written here.
+- **Episodes:** 5 per scenario per agent, unless D0's episode time or the score's spread calls
+  for another number. The count is fixed in the PR that predicts the run.
+- **"Beats"** means a better mean `weighted_score` over those episodes, by more than the score's
+  run-to-run spread: the larger of the two agents' ranges (max − min) over the same episodes
+  (CLAUDE.md, Results; L2). A margin inside the spread is a tie.
 - **Pass:**
   - D1's scripted agent beats KSPDG's example agents on every named scenario;
   - a learned layer is kept only if it beats D1's score on the same scenarios.
@@ -301,9 +343,8 @@ KSP1 through kRPC. It is the base of the annual AIAA SciTech "Capture the Satell
 - **Real-time KSP:** an evaluation episode costs wall-clock minutes, so evaluation, not
   training, is the scarce resource.
 - **3-D:** `ksp_sim` is planar. D0 says how much of KSPDG a 2-D or relative-motion model covers.
-- **Scores are sent out:** "This results file will then be sent to the authentication and
-  scoreboard server" (KSPDG's README). Check what `kspdg-evaluate` sends, and to whom, before
-  the first run.
+- **Scores are sent out:** the results file is meant for an authentication and scoreboard
+  server. D0 checks what is sent before the first run, and keeps keys out of the repository.
 - **Version churn:** KSPDG, kRPC and KSP versions are pinned per run and recorded with the
   results.
 - **KSPDG's cautions:** don't switch the spacecraft focus by hand during an evaluation, and
