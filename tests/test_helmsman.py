@@ -418,6 +418,27 @@ class TestTraining(unittest.TestCase):
             self.assertEqual(result["fixed_grazing"]["episodes"], 1)
             self.assertTrue(os.path.exists(os.path.join(run_dir, "latest.weights.h5")))
 
+    def test_done_output_trains_and_counts_how_episodes_end(self):
+        """A four-output run trains, and metrics.csv counts how each episode ended jointly with
+        its outcome, agreeing with both marginal counts."""
+        import csv, json, os
+        from collections import Counter
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "8", "--seed", "1",
+                     "--reward", "dv", "--dv-encoding", "squared", "--decisions-max", "10", "--done-output"])
+            row = next(csv.DictReader(open(os.path.join(run_dir, "metrics.csv"))))
+            joint = json.loads(row["ended_by_outcome"])
+            self.assertEqual(sum(joint.values()), 8)
+            by_end, by_outcome = Counter(), Counter()
+            for k, n in joint.items():
+                end, outcome = k.split("/")
+                by_end[end] += n
+                by_outcome[outcome] += n
+            self.assertEqual(dict(by_end), json.loads(row["ended_by"]))
+            self.assertEqual(dict(by_outcome), json.loads(row["outcomes"]))
+            self.assertTrue(json.load(open(os.path.join(run_dir, "config.json")))["done_output"])
+
     def test_evaluation_decodes_with_the_trained_encoding(self):
         """A squared-encoding policy must be judged through the squared map, not the linear one."""
         from ksp_sim.rl import train_helmsman as th

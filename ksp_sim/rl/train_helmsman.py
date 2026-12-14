@@ -21,6 +21,7 @@ import os
 import platform
 import sys
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -37,7 +38,7 @@ GRAZING = {"start_alt_m": 75.0e3, "start_other_apsis_alt_m": 0.0}
 EVAL_SEED = 424242  # Gate 0a's evaluation seeds: 424242-424249
 
 METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_dv_mps", "outcomes",
-                 "policy_loss", "value_loss", "seconds", "ended_by"]
+                 "policy_loss", "value_loss", "seconds", "ended_by", "ended_by_outcome"]
 
 
 @dataclass
@@ -129,6 +130,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         "mean_decisions": float(np.mean(decisions)), "mean_dv_mps": float(np.mean(dvs)),
         "outcomes": {k: outcomes.count(k) for k in sorted(set(outcomes))},
         "ended_by": {k: ended_by.count(k) for k in sorted(set(ended_by))},
+        # joint count, e.g. {"done/on_target": 3, "cap/stable": 40}: are the stops aimed?
+        "ended_by_outcome": dict(sorted(Counter(f"{e}/{o}" for e, o in zip(ended_by, outcomes)).items())),
     }
     return batch, stats
 
@@ -182,7 +185,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
                                                          "mean_dv_mps")},
                "outcomes": json.dumps(stats["outcomes"]), "policy_loss": float(np.mean(p_losses)),
                "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2),
-               "ended_by": json.dumps(stats["ended_by"])}
+               "ended_by": json.dumps(stats["ended_by"]),
+               "ended_by_outcome": json.dumps(stats["ended_by_outcome"])}
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
