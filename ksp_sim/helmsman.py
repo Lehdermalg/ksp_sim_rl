@@ -45,6 +45,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ksp_sim import kepler
 from ksp_sim.environment import Environment, is_on_target, is_stable_orbit
 from ksp_sim.reward import orbital_reward
 from ksp_sim.mathutil import norm2
@@ -81,6 +82,11 @@ REWARDS = ("k10", "dv")
 # of 0.118, and sigma 0.05 spreads it by about +-16 m/s instead of +-56; a 450 m/s first burn
 # becomes coarser, about +-75 m/s. The maximum, the dead zone and "done" are unchanged.
 DV_ENCODINGS = ("linear", "squared")
+# How a coast is flown. "verlet": velocity-Verlet steps of COAST_DT_S throughout (links 1-5).
+# "kepler": the exact two-body orbit while above the atmosphere, Verlet steps inside it
+# (simulator speed, part 2). It changes results slightly, so it is opt-in.
+COASTS = ("verlet", "kepler")
+KEPLER_MARGIN_M = 1.0  # above the atmosphere by at least this much before a Kepler leg
 DV_TO_TARGET_NARROW_MPS = 10.0
 DV_TO_TARGET_WIDE_MPS = 100.0
 
@@ -170,6 +176,15 @@ def true_anomaly(ship, planet) -> float:
     return nu if r @ v >= 0.0 else 2.0 * math.pi - nu
 
 
+def _true_anomaly_any_e(r, v, e_vec, e: float) -> float:
+    """`true_anomaly`'s convention without its E_MIN cut-off; nan only for e = 0."""
+    if e <= 0.0:
+        return float("nan")
+    cos_nu = float(np.clip(e_vec @ r / (e * math.sqrt(float(r @ r))), -1.0, 1.0))
+    nu = math.acos(cos_nu)
+    return nu if r @ v >= 0.0 else 2.0 * math.pi - nu
+
+
 def burn_direction(ship, planet, angle_rad: float) -> np.ndarray:
     """Unit vector `angle_rad` from the velocity, positive towards the radially-out side."""
     r, v = relative_state(ship, planet)
@@ -186,11 +201,13 @@ class HelmsmanEpisode:
 
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
-                 done_output: bool = False):
+                 done_output: bool = False, coast: str = "verlet"):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
             raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
+        if coast not in COASTS:
+            raise ValueError(f"coast must be one of {COASTS}, not {coast!r}")
         if int(decisions_max) != decisions_max or decisions_max < 1:
             raise ValueError(f"decisions_max must be a whole number >= 1, not {decisions_max!r}")
         self.ship, self.planet = ship, planet
@@ -199,6 +216,7 @@ class HelmsmanEpisode:
         self.dv_encoding = dv_encoding
         self.decisions_max = decisions_max
         self.done_output = bool(done_output)
+        self.coast = coast
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
@@ -262,6 +280,16 @@ class HelmsmanEpisode:
         if to_go < 1.0e-6 or to_go > two_pi - 1.0e-6:
             return
         while not self.ship.crashed and self.t < self.episode_s:
+            if self.coast == "kepler":
+                leg = self._kepler_leg(self.episode_s, nu_target)
+                if leg in ("arrived", "time"):
+                    return
+                if leg == "entered":  # at the atmosphere's edge: Verlet steps from here
+                    nu = true_anomaly(self.ship, self.planet)
+                    if not np.isfinite(nu):
+                        return
+                    to_go = (nu_target - nu) % two_pi
+                    continue
             self._step(COAST_DT_S)
             nu = true_anomaly(self.ship, self.planet)
             if not np.isfinite(nu):
@@ -274,7 +302,55 @@ class HelmsmanEpisode:
     def coast_until(self, t_end: float):
         self.ship.throttle = 0.0
         while not self.ship.crashed and self.t < t_end:
+            if self.coast == "kepler":
+                leg = self._kepler_leg(t_end)
+                if leg == "time":
+                    return
+                if leg == "entered":
+                    continue
             self._step(min(COAST_DT_S, t_end - self.t))
+
+    def _kepler_leg(self, t_end: float, nu_target: float = None):
+        """Coast on the exact two-body orbit, if the vehicle is above the atmosphere on a bound
+        orbit, to whichever comes first: `nu_target` ("arrived"), `t_end` ("time"), or the
+        orbit's descent through the atmosphere's edge ("entered"). Returns None, having done
+        nothing, when it does not apply; the caller then takes a Verlet step."""
+        ship, planet = self.ship, self.planet
+        r_edge = planet.radius_m + planet.altitude_cutoff_m
+        r, v = relative_state(ship, planet)
+        if ship.crashed or math.sqrt(float(r @ r)) < r_edge + KEPLER_MARGIN_M:
+            return None
+        mu = planet.gravitational_parameter
+        a = kepler.semi_major_axis_m(r, v, mu)
+        if not math.isfinite(a):
+            return None
+        e_vec = eccentricity_vector(ship, planet)
+        e = math.sqrt(float(e_vec @ e_vec))
+        legs = [(t_end - self.t, "time")]
+        nu0 = _true_anomaly_any_e(r, v, e_vec, e)
+        if nu_target is not None:
+            if not np.isfinite(nu0):
+                return None
+            legs.append((kepler.time_between(nu0, nu_target, e, a, mu), "arrived"))
+        nu_entry = kepler.entry_true_anomaly(r_edge, e, a)
+        if np.isfinite(nu_entry):
+            if not np.isfinite(nu0):
+                return None
+            legs.append((kepler.time_between(nu0, nu_entry, e, a, mu), "entered"))
+        # The earliest leg wins. On a tie, min() compares the labels' text, so "arrived" beats
+        # "entered" beats "time": any of them stops the coast at the same instant, so the
+        # choice changes no state, only which branch the caller takes.
+        dt, what = min(legs)
+        if dt > 0.0:
+            r1, v1 = kepler.propagate(r, v, mu, dt)
+            ship.position_m = planet.position_m + r1
+            ship.velocity_mps = planet.velocity_mps + v1
+            ship.calculate_properties(planet=planet)
+            ship.calculate_total_acceleration_mps2(planet=planet)
+            ship.calculate_velocity_r_fi_mps(planet=planet)
+            ship.calculate_ra_rp(planet=planet)
+        self.t = t_end if what == "time" else self.t + dt
+        return what
 
     def burn(self, dv_mps: float, angle_rad: float) -> float:
         """Point along `angle_rad` from the velocity at once, hold that inertial attitude, and
