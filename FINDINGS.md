@@ -118,14 +118,18 @@ L5–L8; the other lessons sit in the chains they came from.
 [Full log](findings/C5.md).
 - **Status: active.**
 - **Believed now:** with a few decisions per episode, C1's reach problem is gone. Under the
-  linear Δv encoding the learned helmsman stopped one burn short (links 2 and 3): the
-  finishing burn sat next to "done", where σ 0.05 sampled it too rarely. Giving small orders
-  more of `u1`'s range (squared) fixed that: 22/40 on target with `dv` (link 4). The policy then
-  stopped ordering "done" at all and ran to the cap; 10 instead of 5 gave 28/40 (link 5). Its misses now come from
-  the 4000 s window it cannot see, small trims that fall short, and one start (424249) that
-  no run reaches. Gate 0a is not met (3, 5, 6 of 8 on seeds 1–3).
-- **Best:** `dv` reward, squared encoding, 10 decisions: 38/40 stable and 28/40 on target on
-  seeds 1–5 (link 5).
+  linear Δv encoding the learned helmsman stopped one burn short (links 2 and 3). The squared
+  encoding, which gives small orders more of `u1`'s range, ended that: 22/40 on target with
+  `dv` (link 4). That supports the hypothesis that the finishing burn sat too close to "done",
+  but doesn't isolate it: squared also moved the untrained mean order from 444 to 198 m/s and
+  coarsened the large burns. The policy then stopped ordering "done" at all and ran to the
+  cap. 10 decisions instead of 5 gave 28/40 pooled, from 22/40; per seed the change runs from
+  −3 to +4, and seeds 1–3 went from 16 to 14 (link 5). Its misses now come from the 4000 s
+  window it cannot see, small trims that fall short, and one start (424249) that no run
+  reaches. Gate 0a is not met (3, 5, 6 of 8 on seeds 1–3).
+- **Best,** by the pooled count: `dv` reward, squared encoding, 10 decisions: 38/40 stable and
+  28/40 on target on seeds 1–5 (link 5). On seeds 1–3, the gate's, cap 5 does better: 16/24
+  against 14/24 (link 4).
 - **Next:** squared and cap 10 become the defaults; then the σ schedule, or a clock in the
   observation (for the owner). Then a pilot that turns, flying the helmsman's orders
   (Gate 0p, #63).
