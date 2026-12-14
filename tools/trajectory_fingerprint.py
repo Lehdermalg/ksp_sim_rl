@@ -7,8 +7,12 @@ refactor) must give identical output.
     cmp /tmp/a.txt /tmp/b.txt
 
 Covered: the scripted helmsman (linear/cap 5/k10 and squared/cap 10/dv) on Gate 0a's starts and
-the grazing start; 40 episodes of random orders (crashes, dry tanks); the scripted mission from
-the pad at dt 0.5 and 2 s (staging, atmosphere); the flat environment's scripted episodes.
+the grazing start; 40 episodes of random orders (crashes, and dry tanks: asserted); the scripted
+mission from the pad at dt 0.5 and 2 s (atmosphere); the flat environment's scripted episodes.
+
+Not covered: staging. The frozen vehicle drops nothing (no part is `jettison_when_empty`,
+`ksp_sim/vehicle.py`), so every record has 15 parts and no staged mass; `tests/test_sim_speed.py`
+stages a test vehicle through `jettison_empty_stages` instead.
 """
 import hashlib, os, sys
 import numpy as np
@@ -41,17 +45,23 @@ for enc, cap, rew in (("linear", 5, "k10"), ("squared", 10, "dv")):
 
 # 2. random orders: crashes, partial burns, dry tanks, escapes
 rng = np.random.default_rng(7)
+dry = 0
 for k in range(40):
     ep = new_episode("hardest" if k % 2 else "grazing", 500000 + k, reward="dv", dv_encoding="squared", decisions_max=10)
     def policy(e, k=k):
         rec(f"r-{k} t={e.t!r}", ship_state(e.ship))
         a = rng.uniform(0.0, 1.0, ACTION_DIM)
-        if k % 5 == 0: a[0] = 1.0  # full-size orders, to empty the tanks
+        if k % 5 == 0:  # full-size (u1, the delta-v) and prograde (u2): in a random direction
+            a[1], a[2] = 1.0, 0.5  # they crash after 1-2 orders, long before the tanks are dry
         return a
     ep = fly(ep, policy)
+    dry += ep.ship.total_lf_u <= 1e-9 or ep.ship.total_ox_u <= 1e-9
     rec(f"r-{k} end t={ep.t!r} R={ep.reward()!r}", (ship_state(ep.ship), ep.outcome))
 
-# 3. the scripted mission from the pad (staging, atmosphere), and the flat environment
+assert dry >= 1, "no random-order episode ended with a dry tank"
+rec("random-order episodes ending with a dry tank", dry)
+
+# 3. the scripted mission from the pad (atmosphere), and the flat environment
 for dt in (0.5, 2.0):
     env = run_scripted_mission(dt=dt, record=False, verbose=False)
     h = hashlib.sha256(repr([float(r) for r in env.episode_rewards]).encode()).hexdigest()

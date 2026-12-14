@@ -3,13 +3,15 @@
 steps until something they depend on changes. These tests check each cache is refreshed when
 it must be. `tools/trajectory_fingerprint.py` compares whole episodes between two trees."""
 
+import pickle
 import unittest
 from copy import deepcopy
 
 import numpy as np
 
+from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu
 from ksp_sim.mathutil import norm2
-from ksp_sim.parts import FuelTank
+from ksp_sim.parts import FuelTank, RocketMotor
 from tests.helpers import KERBIN, R_K, TARGET_ALT, make_ship
 
 
@@ -87,6 +89,66 @@ class TestRocketCaches(unittest.TestCase):
         self.assertEqual((twin.total_lf_u, twin.total_mass_kg), self.fresh_totals(twin))
         self.assertEqual((ship.total_lf_u, ship.total_mass_kg), self.fresh_totals(ship))
         self.assertNotEqual(twin.total_lf_u, ship.total_lf_u)
+
+    def test_staging_drops_a_dry_stage_and_every_cache_follows(self):
+        """The frozen vehicle drops nothing, so the fingerprint never stages. Here the X200-32s
+        are their own stage, flagged `jettison_when_empty`; a burn drains them first and
+        `jettison_empty_stages`, called by the integrator, drops them."""
+        ship = make_ship()
+        x200s = ship.part_list[-3:]  # make_ship: 3 Twin Boars, 6 Jumbo-64s, 3 X200-32s
+        for p in ship.part_list:
+            p.stage, p.jettison_when_empty = (2, True) if p in x200s else ((0 if isinstance(p, RocketMotor) else 1), False)
+        ship.calculate_properties(planet=KERBIN)
+        n_parts, n_engines, n_tanks = len(ship.part_list), len(ship.engine_list), len(ship.fuel_tank_list)
+        ship.throttle = 100.0
+        for _ in range(3000):
+            ship.make_force_iteration(dt=0.5, planet=KERBIN)
+            if len(ship.part_list) < n_parts or ship.crashed:
+                break
+        self.assertFalse(ship.crashed)
+        self.assertEqual(len(ship.part_list), n_parts - 3)
+        self.assertFalse(any(p in ship.part_list for p in x200s))
+        self.assertEqual(ship.staged_mass_kg, sum(t.mass_kg for t in x200s))
+        # one more step after staging, then every list and total against a fresh recompute
+        ship.make_force_iteration(dt=0.5, planet=KERBIN)
+        engines = [p for p in ship.part_list if isinstance(p, RocketMotor)]
+        tanks = [p for p in ship.part_list if isinstance(p, FuelTank)]
+        self.assertEqual((ship.engine_list, ship.fuel_tank_list), (engines, tanks))
+        self.assertEqual((len(engines), len(tanks)), (n_engines, n_tanks - 3))
+        lf, ox = sum(t.lf_u for t in tanks), sum(t.ox_u for t in tanks)
+        total = ship.mass_kg + sum(p.total_mass_kg for p in ship.part_list)
+        fuel = lf * liquid_fuel_density_kgpu + ox * oxidizer_density_kgpu
+        self.assertEqual((ship.total_lf_u, ship.total_ox_u, ship.total_mass_kg), (lf, ox, total))
+        self.assertEqual(ship.total_fuel_mass_kg, fuel)
+        self.assertEqual(ship.total_dry_mass_kg, total - fuel)
+
+    def test_staging_on_a_coasting_step_recomputes_the_masses(self):
+        """A stage dropped on a step that burns nothing: the mass-state version does not move,
+        so only the replaced `part_list` tells the totals to be summed again."""
+        ship = make_ship()
+        x200s = ship.part_list[-3:]
+        for t in x200s:
+            t.stage, t.jettison_when_empty = 2, True
+            t.lf_u, t.ox_u = 0.0, 0.0
+        ship.calculate_properties(planet=KERBIN)  # summed with the dry tanks still aboard
+        with_them = ship.total_mass_kg
+        ship.throttle = 0.0
+        ship.make_force_iteration(dt=1.0, planet=KERBIN)  # jettison_empty_stages drops them
+        self.assertEqual(len(ship.part_list), 9)
+        self.assertEqual(ship.total_mass_kg, self.fresh_totals(ship)[1])
+        self.assertEqual(ship.total_mass_kg, with_them - sum(t.mass_kg for t in x200s))
+
+    def test_a_pickled_rocket_carries_no_caches(self):
+        ship = make_ship()
+        ship.calculate_properties(planet=KERBIN)
+        _ = ship.engine_list
+        for copy_ in (pickle.loads(pickle.dumps(ship)), deepcopy(ship)):
+            for key in ("_mass_key", "_part_lists_cache", "_altitude_cache"):
+                self.assertFalse(hasattr(copy_, key), key)
+            copy_.calculate_properties(planet=KERBIN)
+            self.assertEqual((copy_.total_lf_u, copy_.total_mass_kg), self.fresh_totals(copy_))
+            self.assertEqual(copy_.total_mass_kg, ship.total_mass_kg)
+        self.assertTrue(hasattr(ship, "_mass_key"))  # the original keeps its own
 
 
 if __name__ == "__main__":

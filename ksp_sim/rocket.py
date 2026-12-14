@@ -31,6 +31,8 @@ class Rocket(object):
         self.crashed = False
         self.mass_kg = mass_kg  # payload / structure not modelled as parts
         self.cross_section_list = list(cross_section_list)
+        # Replace `part_list` to change the parts (staging does); the engine and tank lists are
+        # cached until it is replaced or changes length, so an in-place swap would leave them stale.
         self.part_list = list(part_list)
 
         # copy(): never alias the caller's arrays
@@ -109,6 +111,15 @@ class Rocket(object):
     def calculate_average_drag_coefficient(self):
         drags = [part.drag for part in self.cross_section_list if part.drag is not None]
         self.average_drag_coefficient = statistics.mean(drags) if drags else 0.0
+
+    def __getstate__(self):
+        """Pickle and copy without the caches: `_mass_key` holds this process's mass-state
+        version, which another process's counter could match by chance. They are rebuilt on
+        first use, with the values the sums give."""
+        state = self.__dict__.copy()
+        for key in ("_mass_key", "_part_lists_cache", "_altitude_cache"):
+            state.pop(key, None)
+        return state
 
     # ------------------------------------------------------------ planet frame
     # The `_r_rel`/`_r` arguments let `calculate_properties` compute the planet-relative
