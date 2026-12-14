@@ -37,6 +37,7 @@ import numpy as np
 
 from ksp_sim.environment import Environment, is_on_target, is_stable_orbit
 from ksp_sim.reward import orbital_reward
+from ksp_sim.mathutil import norm2
 
 DECISIONS_MAX = 5  # the default; links 2-4 of C5 ran with it, the decision-cap arm with 10
 DV_MAX_MPS = 1000.0
@@ -116,20 +117,24 @@ def relative_state(ship, planet):
     return ship.position_m - planet.position_m, np.asarray(ship.velocity_mps, dtype=float)
 
 
+def _eccentricity_vector(r, v, mu, r_norm) -> np.ndarray:
+    return ((v @ v - mu / r_norm) * r - (r @ v) * v) / mu
+
+
 def eccentricity_vector(ship, planet) -> np.ndarray:
     r, v = relative_state(ship, planet)
-    mu = planet.gravitational_parameter
-    return ((v @ v - mu / np.linalg.norm(r)) * r - (r @ v) * v) / mu
+    return _eccentricity_vector(r, v, planet.gravitational_parameter, norm2(r))
 
 
 def true_anomaly(ship, planet) -> float:
     """In [0, 2 pi): 0 at periapsis, pi at apoapsis. Undefined (returned as nan) for e < E_MIN."""
-    e_vec = eccentricity_vector(ship, planet)
-    e = float(np.linalg.norm(e_vec))
+    r, v = relative_state(ship, planet)
+    r_norm = norm2(r)  # once: the same value the two uses would each compute
+    e_vec = _eccentricity_vector(r, v, planet.gravitational_parameter, r_norm)
+    e = norm2(e_vec)
     if e < E_MIN:
         return float("nan")
-    r, v = relative_state(ship, planet)
-    cos_nu = float(np.clip(e_vec @ r / (e * np.linalg.norm(r)), -1.0, 1.0))
+    cos_nu = float(np.clip(e_vec @ r / (e * r_norm), -1.0, 1.0))
     nu = math.acos(cos_nu)
     return nu if r @ v >= 0.0 else 2.0 * math.pi - nu
 
@@ -137,7 +142,7 @@ def true_anomaly(ship, planet) -> float:
 def burn_direction(ship, planet, angle_rad: float) -> np.ndarray:
     """Unit vector `angle_rad` from the velocity, positive towards the radially-out side."""
     r, v = relative_state(ship, planet)
-    v_hat = v / np.linalg.norm(v)
+    v_hat = v / norm2(v)
     n_hat = np.array([-v_hat[1], v_hat[0]])
     if n_hat @ r < 0.0:
         n_hat = -n_hat
@@ -365,9 +370,9 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
     if not (np.isfinite(ra) and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0):
         # not bound: brake along the velocity, here, to the speed of an orbit from here to r_t
         r, v = relative_state(ship, planet)
-        r_now = float(np.linalg.norm(r))
+        r_now = norm2(r)
         v_needed = math.sqrt(2.0 * planet.gravitational_parameter * r_t / (r_now * (r_now + r_t)))
-        dv = v_needed - float(np.linalg.norm(v))
+        dv = v_needed - norm2(v)
         return encode(Burn(_now_or(ship, planet, 0.0), abs(dv), 0.0 if dv >= 0.0 else math.pi),
                       episode.dv_encoding)
 

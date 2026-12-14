@@ -8,9 +8,21 @@ import math
 
 import numpy as np
 
+def norm2(v) -> float:
+    """`float(np.linalg.norm(v))` for a 1-D vector, bit for bit, without NumPy's argument
+    handling, which dominated the simulator's step time.
+
+    For a 1-D float64 vector, `np.linalg.norm` returns `sqrt(v.dot(v))`; this does the same,
+    and `math.sqrt` and NumPy's `sqrt` are both IEEE square roots. Anything else (lists,
+    integer or float32 arrays) goes to NumPy, which has its own rules for them."""
+    if isinstance(v, np.ndarray) and v.dtype == np.float64 and v.ndim == 1:
+        return math.sqrt(v.dot(v))
+    return float(np.linalg.norm(v))
+
+
 def normalize(v):
     v = np.asarray(v, dtype=float)
-    norm = float(np.linalg.norm(v))
+    norm = norm2(v)
     if norm < 1e-12:
         return np.zeros_like(v)
     return v / norm

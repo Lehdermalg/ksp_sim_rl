@@ -6,8 +6,8 @@ import math
 import numpy as np
 
 from ksp_sim.constants import liquid_fuel_density_kgpu, oxidizer_density_kgpu, standard_gravity_mps2
-from ksp_sim.mathutil import cross2d, normalize, wrap_pi
-from ksp_sim.parts import FuelTank, RocketMotor
+from ksp_sim.mathutil import cross2d, norm2, normalize, wrap_pi
+from ksp_sim.parts import FuelTank, RocketMotor, mass_state_version
 from ksp_sim.physics import drag_mps2
 from ksp_sim.planet import Planet
 
@@ -111,19 +111,23 @@ class Rocket(object):
         self.average_drag_coefficient = statistics.mean(drags) if drags else 0.0
 
     # ------------------------------------------------------------ planet frame
-    def calculate_relative_altitude_m(self, planet: Planet):
-        self.current_alt_m = float(np.linalg.norm(self.position_m - planet.position_m)) - planet.radius_m
+    # The `_r_rel`/`_r` arguments let `calculate_properties` compute the planet-relative
+    # position and its length once for all three; the values are the ones each would compute.
+    def calculate_relative_altitude_m(self, planet: Planet, _r=None):
+        if _r is None:
+            _r = norm2(self.position_m - planet.position_m)
+        self.current_alt_m = _r - planet.radius_m
 
-    def calculate_position_r_fi_m(self, planet: Planet):
-        r_rel = self.position_m - planet.position_m
-        pos_r = float(np.linalg.norm(r_rel))
+    def calculate_position_r_fi_m(self, planet: Planet, _r_rel=None, _r=None):
+        r_rel = self.position_m - planet.position_m if _r_rel is None else _r_rel
+        pos_r = norm2(r_rel) if _r is None else _r
         pos_fi = math.degrees(math.atan2(r_rel[1], r_rel[0]))  # atan2, not arcsin: full 360 deg
         self.position_r_fi_m = np.array([pos_r, pos_fi])
 
-    def calculate_velocity_r_fi_mps(self, planet: Planet):
-        r_rel = self.position_m - planet.position_m
+    def calculate_velocity_r_fi_mps(self, planet: Planet, _r_rel=None, _r=None):
+        r_rel = self.position_m - planet.position_m if _r_rel is None else _r_rel
         v_rel = self.velocity_mps - planet.velocity_mps
-        r = float(np.linalg.norm(r_rel))
+        r = norm2(r_rel) if _r is None else _r
         if r <= 0.0:
             self.velocity_r_fi_mps = np.array([0.0, 0.0])
             return
@@ -136,16 +140,27 @@ class Rocket(object):
 
     @property
     def norm_velocity_mps(self) -> float:
-        return float(np.linalg.norm(self.velocity_mps))
+        return norm2(self.velocity_mps)
 
     # --------------------------------------------------------------- inventory
+    def _part_lists(self):
+        """The engines and tanks in `part_list`, in its order, rebuilt only when `part_list` is
+        replaced or changes length (staging replaces it)."""
+        cache = getattr(self, "_part_lists_cache", None)
+        if cache is None or cache[0] is not self.part_list or cache[1] != len(self.part_list):
+            cache = (self.part_list, len(self.part_list),
+                     [p for p in self.part_list if isinstance(p, RocketMotor)],
+                     [p for p in self.part_list if isinstance(p, FuelTank)])
+            self._part_lists_cache = cache
+        return cache
+
     @property
     def engine_list(self):
-        return [p for p in self.part_list if isinstance(p, RocketMotor)]
+        return self._part_lists()[2]
 
     @property
     def fuel_tank_list(self):
-        return [p for p in self.part_list if isinstance(p, FuelTank)]
+        return self._part_lists()[3]
 
     def calculate_total_mass_kg(self):
         self.total_mass_kg = self.mass_kg + sum(p.total_mass_kg for p in self.part_list)
@@ -165,6 +180,13 @@ class Rocket(object):
         self.total_dry_mass_kg = self.total_mass_kg - self.total_fuel_mass_kg
 
     def _recalculate_masses(self):
+        # Skipped when no part's mass or contents changed and no part was added or dropped
+        # since the last sums: the totals already hold what the sums would give.
+        key = (mass_state_version(), self.part_list, len(self.part_list), self.mass_kg)
+        last = getattr(self, "_mass_key", None)
+        if last is not None and last[0] == key[0] and last[1] is key[1] and last[2:] == key[2:]:
+            return
+        self._mass_key = key
         self.calculate_total_lf_u()
         self.calculate_total_ox_u()
         self.calculate_total_fuel_mass_kg()
@@ -218,10 +240,22 @@ class Rocket(object):
 
     # ------------------------------------------------------------------ forces
     def calculate_current_gravity(self, planet: Planet):
-        self.current_experienced_gravity_mps2 = planet.gravitational_acceleration(altitude_m=self.current_alt_m)
+        self.current_experienced_gravity_mps2 = self._altitude_terms(planet)[0]
 
     def calculate_experienced_air_density(self, planet: Planet):
-        self.current_experienced_air_density = planet.air_density_kgpm3(altitude_m=self.current_alt_m)
+        self.current_experienced_air_density = self._altitude_terms(planet)[1]
+
+    def _altitude_terms(self, planet: Planet):
+        """Gravity and air density at the current altitude. Both depend on the altitude alone,
+        so they are kept while it is unchanged: the end of one step and the start of the next
+        are at the same position."""
+        cache = getattr(self, "_altitude_cache", None)
+        if cache is None or cache[0] is not planet or cache[1] != self.current_alt_m:
+            alt = self.current_alt_m
+            cache = (planet, alt, planet.gravitational_acceleration(altitude_m=alt),
+                     planet.air_density_kgpm3(altitude_m=alt))
+            self._altitude_cache = cache
+        return cache[2], cache[3]
 
     def calculate_experienced_air_drag(self, planet: Planet):
         self.current_experienced_air_drag_mps2 = drag_mps2(
@@ -328,8 +362,10 @@ class Rocket(object):
 
     def calculate_total_acceleration_mps2(self, planet: Planet, dt: float = 0.0):
         up = normalize(self.position_m - planet.position_m)
-        v_hat = normalize(self.velocity_mps)
-        v_mag = self.norm_velocity_mps
+        # normalize(v) and |v| from one norm: the same values as computing each separately
+        v = np.asarray(self.velocity_mps, dtype=float)
+        v_mag = norm2(v)
+        v_hat = np.zeros_like(v) if v_mag < 1e-12 else v / v_mag
 
         a_drag = self.current_experienced_air_drag_mps2
         if dt > 0.0 and v_mag > 0.0:
@@ -352,8 +388,8 @@ class Rocket(object):
         """
         r = self.position_m - planet.position_m
         v = self.velocity_mps - planet.velocity_mps
-        rr = float(np.linalg.norm(r))
-        vv = float(np.linalg.norm(v))
+        rr = norm2(r)
+        vv = norm2(v)
         mu = planet.gravitational_parameter
 
         if rr <= 0.0 or mu <= 0.0:
@@ -364,7 +400,7 @@ class Rocket(object):
         h = cross2d(r, v)
         # eccentricity vector e = (v x h)/mu - r_hat, with h a scalar in 2-D
         e_vec = np.array([v[1] * h / mu - r[0] / rr, -v[0] * h / mu - r[1] / rr])
-        e = float(np.linalg.norm(e_vec))
+        e = norm2(e_vec)
         self.eccentricity = e
 
         if abs(h) < 1e-9:  # purely radial trajectory: no orbit to speak of
@@ -455,9 +491,11 @@ class Rocket(object):
         self.current_throttled_twr_u = 0.0
 
     def calculate_properties(self, planet: Planet):
-        self.calculate_relative_altitude_m(planet=planet)
-        self.calculate_position_r_fi_m(planet=planet)
-        self.calculate_velocity_r_fi_mps(planet=planet)
+        r_rel = self.position_m - planet.position_m
+        r = norm2(r_rel)
+        self.calculate_relative_altitude_m(planet=planet, _r=r)
+        self.calculate_position_r_fi_m(planet=planet, _r_rel=r_rel, _r=r)
+        self.calculate_velocity_r_fi_mps(planet=planet, _r_rel=r_rel, _r=r)
         self.calculate_current_gravity(planet=planet)
         self.calculate_experienced_air_density(planet=planet)
         self._recalculate_masses()
