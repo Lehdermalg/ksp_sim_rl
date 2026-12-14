@@ -89,12 +89,28 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
   #59).
   - **What changes from Gate 0a:** the exact executor is replaced by a pilot. It turns at the
     vehicle's rate and sets the throttle, where the exact executor points instantly and burns
-    at full throttle. Everything else stays: the orders and Gate 0a's evaluation.
+    at full throttle. Everything else stays: the scripted helmsman that gives the orders, and
+    Gate 0a's evaluation.
   - **One learned layer:** the orders come from the scripted helmsman, so the pilot is the only
-    learned layer.
+    learned layer. The gate is evaluated on those orders; orders from learned helmsmen are
+    training data only (Training set, below).
   - **The bar:** ≥ 6/8 on target on each of 3 seeds named before training, with Δv no more
-    than X % above the exact executor's on the same orders. A scripted pilot flies it first
-    and sets X.
+    than X % above the exact executor's. A scripted pilot flies it first and sets X.
+  - **How Δv is compared:** total Δv spent per episode (`dv_spent_mps`, the thrust
+    acceleration integrated over every step), from the same start states (Gate 0a's evaluation
+    seeds). A burn in the wrong direction counts in full, which is how a pilot's losses show.
+    On one side, scripted helmsman + pilot; on the other, scripted helmsman + exact executor.
+    The helmsman reacts to where each burn actually left the vehicle, so after the first burn
+    the two sides' orders differ, and "the same orders" cannot be compared. The PR that sets X
+    says whether X bounds the median or every episode, and which episodes it covers: those on
+    target on both sides, or all 8 with the misses reported apart.
+  - **The exact executor's reference** (C5 link 1, `8be9524`; reproduced at `991778b`): 8/8 on
+    target, 23.9–410.6 m/s per episode, median 74.2, total 1296.
+  - **Decisions are reported too:** per episode, next to the exact executor's. On these starts
+    it takes 2–3 decisions: 1–2 burns, then the order that ends the episode (counted at
+    `991778b`). The helmsman can correct a sloppy pilot with extra burns, up to the decision
+    cap (`decisions_max`). The on-target count would hide that; the extra Δv and the extra
+    decisions show it.
   - **Training set:** orders sampled from the scripted and learned helmsmen across start
     states, with perturbations, so the pilot learns "deliver this Δv in this direction" and
     not one task.
@@ -258,6 +274,9 @@ KSA is RocketWerkz's KSP successor, built with several former KSP developers and
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-12: Gate 0p compares total Δv spent per episode (`dv_spent_mps`) from the same
+  starts with the exact executor's reference, reports decisions, and is evaluated on the
+  scripted helmsman's orders (#63 review).
 - 2026-12-12: Gate 0p, the pilot, sits between Gate 0a and Gate 0b (#59): a pilot that turns
   flies Gate 0a's orders, scripted pilot first.
 - 2026-12-12: Gate 0a counts a layered system (#59): a learned helmsman over the exact executor
