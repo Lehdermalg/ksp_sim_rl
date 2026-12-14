@@ -551,5 +551,88 @@ class TestObserveClock(unittest.TestCase):
         self.assertEqual(seen, {OBS_DIM})
 
 
+class TestSigmaSchedule(unittest.TestCase):
+    """The plain sigma anneal (C5): with `sigma_final`, sigma falls linearly from `sigma` at
+    epoch 0 to `sigma_final` at the last epoch; collect and the update use the same sigma in an
+    epoch. Off, sigma is `sigma` throughout, exactly as before."""
+
+    @staticmethod
+    def policy(obs, training=False):  # numpy, no TensorFlow: a fixed order and value
+        n = np.asarray(obs).shape[0]
+        return np.tile([[0.5, 0.2, 0.5]], (n, 1)), np.zeros((n, 1))
+
+    def test_off_by_default_sigma_is_constant(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, sigma_at
+        c = HelmsmanConfig()
+        self.assertIsNone(c.sigma_final)
+        self.assertEqual({sigma_at(c, e) for e in range(c.epochs)}, {c.sigma})
+
+    def test_endpoints_and_monotone(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, sigma_at
+        c = HelmsmanConfig(sigma=0.05, sigma_final=0.01, epochs=300)
+        s = [sigma_at(c, e) for e in range(c.epochs)]
+        self.assertEqual((s[0], s[-1]), (0.05, 0.01))
+        self.assertTrue(all(b < a for a, b in zip(s, s[1:])))
+        self.assertAlmostEqual(sigma_at(c, 299 / 2), 0.03, places=15)  # linear: the midpoint
+        steps = np.diff(s)
+        self.assertAlmostEqual(float(steps.max() - steps.min()), 0.0, places=15)
+        rising = HelmsmanConfig(sigma=0.01, sigma_final=0.05, epochs=10)
+        self.assertEqual((sigma_at(rising, 0), sigma_at(rising, 9)), (0.01, 0.05))
+
+    def test_sigma_final_must_be_positive(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig
+        for bad in (0.0, -0.01):
+            with self.assertRaises(ValueError):
+                HelmsmanConfig(sigma_final=bad)
+
+    def test_collect_draws_and_scores_with_the_epoch_sigma(self):
+        """The epoch's actions are drawn with its sigma and their log-probabilities computed
+        with it, and stats report that sigma for the update."""
+        from ksp_sim.controls import gaussian_log_prob_np
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, collect, sigma_at
+        c = HelmsmanConfig(sigma=0.05, sigma_final=0.01, epochs=5, episodes_per_epoch=2,
+                           dv_encoding="squared", decisions_max=3)
+        for epoch in (0, 2, 4):
+            batch, stats = collect(self.policy, c, epoch, np.random.default_rng(0))
+            self.assertEqual(stats["sigma"], sigma_at(c, epoch))
+            mu = self.policy(batch["obs"])[0]
+            want = gaussian_log_prob_np(mu, stats["sigma"], batch["actions"]).sum(axis=-1)
+            np.testing.assert_allclose(batch["log_probs"], want, rtol=1e-5)
+        # the noise itself scales with sigma: the same draws, a fifth of the spread at the end
+        # (actions are stored as float32)
+        mu0 = self.policy(np.zeros((1, 11)))[0][0]
+        a0 = collect(self.policy, c, 0, np.random.default_rng(1))[0]["actions"][0]
+        a4 = collect(self.policy, c, 4, np.random.default_rng(1))[0]["actions"][0]
+        np.testing.assert_allclose(a4 - mu0, (a0 - mu0) * 0.2, atol=1e-7)
+
+    def test_off_collect_is_the_constant_sigma(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, collect
+        c = HelmsmanConfig(episodes_per_epoch=2, decisions_max=3)
+        stats = collect(self.policy, c, 7, np.random.default_rng(0))[1]
+        self.assertEqual(stats["sigma"], c.sigma)
+
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+    def test_training_updates_with_the_collected_sigma_and_logs_it(self):
+        import csv, json, os
+        from unittest import mock
+        from ksp_sim.rl import model as rl_model
+        from ksp_sim.rl import train_helmsman as th
+        used = []
+        real = rl_model.losses
+
+        def spy(*args, **kwargs):
+            used.append(float(args[6]))
+            return real(*args, **kwargs)
+        with tempfile.TemporaryDirectory() as run_dir, mock.patch.object(rl_model, "losses", spy):
+            th.main(["--run-dir", run_dir, "--epochs", "3", "--episodes-per-epoch", "2", "--seed", "1",
+                     "--decisions-max", "3", "--sigma-final", "0.01"])
+            rows = list(csv.DictReader(open(os.path.join(run_dir, "metrics.csv"))))
+            np.testing.assert_allclose([float(r["sigma"]) for r in rows], [0.05, 0.03, 0.01], rtol=1e-12)
+            self.assertEqual(json.load(open(os.path.join(run_dir, "config.json")))["sigma_final"], 0.01)
+        # every minibatch of an epoch used that epoch's sigma, and the epochs in order
+        np.testing.assert_allclose(sorted(set(used), reverse=True), [0.05, 0.03, 0.01], rtol=1e-12)
+        self.assertEqual(used, sorted(used, reverse=True))
+
+
 if __name__ == "__main__":
     unittest.main()

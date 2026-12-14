@@ -38,7 +38,7 @@ GRAZING = {"start_alt_m": 75.0e3, "start_other_apsis_alt_m": 0.0}
 EVAL_SEED = 424242  # Gate 0a's evaluation seeds: 424242-424249
 
 METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_dv_mps", "outcomes",
-                 "policy_loss", "value_loss", "seconds", "ended_by", "ended_by_outcome"]
+                 "policy_loss", "value_loss", "seconds", "ended_by", "ended_by_outcome", "sigma"]
 
 
 @dataclass
@@ -54,7 +54,8 @@ class HelmsmanConfig:
     episodes_per_epoch: int = 64
     seed: int = 9171
     env_seed: int = 0              # episode seeds are env_seed + 1000 * epoch + episode
-    sigma: float = 0.05            # constant exploration noise on each action number
+    sigma: float = 0.05            # exploration noise on each action number (at epoch 0)
+    sigma_final: float | None = None  # None: sigma throughout; else linear from sigma to this (C5)
     discount_factor: float = 0.99
     gae_lambda: float = 0.95
     ppo_clip: float = 0.2
@@ -67,8 +68,24 @@ class HelmsmanConfig:
     layers: int = 2
     save_every: int = 20
 
+    def __post_init__(self):
+        if self.sigma_final is not None and not self.sigma_final > 0.0:
+            raise ValueError(f"sigma_final must be > 0 (the log-probabilities divide by it), "
+                             f"not {self.sigma_final!r}")
+
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
+
+
+def sigma_at(config: HelmsmanConfig, epoch: int) -> float:
+    """The exploration noise of `epoch`: `config.sigma` throughout without `sigma_final`;
+    with it, linear from `sigma` at epoch 0 to exactly `sigma_final` at the last epoch."""
+    if config.sigma_final is None:
+        return config.sigma
+    if config.epochs <= 1:
+        return config.sigma
+    f = epoch / (config.epochs - 1)
+    return (1.0 - f) * config.sigma + f * config.sigma_final
 
 
 def start_kwargs(start: str) -> dict:
@@ -95,6 +112,9 @@ def policy_forward(model, obs):
 
 
 def collect(model, config: HelmsmanConfig, epoch: int, rng):
+    """One epoch's episodes at the epoch's sigma (`sigma_at`), returned in `stats["sigma"]`:
+    the update must use the same value, or its log-probabilities are not the collected ones."""
+    sigma = sigma_at(config, epoch)
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
     for k in range(config.episodes_per_epoch):
@@ -106,10 +126,10 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         while not ep.done:
             obs = ep.observe()
             mu, value = policy_forward(model, obs)
-            action = sample_action(mu, config.sigma, rng)
+            action = sample_action(mu, sigma, rng)
             obs_l.append(obs)
             act_l.append(action)
-            logp_l.append(float(np.sum(gaussian_log_prob_np(mu, config.sigma, action))))
+            logp_l.append(float(np.sum(gaussian_log_prob_np(mu, sigma, action))))
             val_l.append(value)
             rew_l.append(ep.step(action))
         adv, vtar = compute_gae(rew_l, val_l, 0.0, config.discount_factor, config.gae_lambda)
@@ -137,6 +157,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         "ended_by": {k: ended_by.count(k) for k in sorted(set(ended_by))},
         # joint count, e.g. {"done/on_target": 3, "cap/stable": 40}: are the stops aimed?
         "ended_by_outcome": dict(sorted(Counter(f"{e}/{o}" for e, o in zip(ended_by, outcomes)).items())),
+        "sigma": sigma,
     }
     return batch, stats
 
@@ -180,7 +201,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
                 with tf.GradientTape() as tape:
                     p_loss, v_loss = rl_model.losses(
                         model, tf.gather(obs, idx), tf.gather(actions, idx), tf.gather(old_logp, idx),
-                        tf.gather(adv, idx), tf.gather(vtar, idx), config.sigma, clip=config.ppo_clip)
+                        tf.gather(adv, idx), tf.gather(vtar, idx), stats["sigma"], clip=config.ppo_clip)
                     loss = p_loss + config.value_coef * v_loss
                 grads = tape.gradient(loss, model.trainable_variables)
                 optimizer.apply_gradients(zip(grads, model.trainable_variables))
@@ -191,7 +212,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
                "outcomes": json.dumps(stats["outcomes"]), "policy_loss": float(np.mean(p_losses)),
                "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2),
                "ended_by": json.dumps(stats["ended_by"]),
-               "ended_by_outcome": json.dumps(stats["ended_by_outcome"])}
+               "ended_by_outcome": json.dumps(stats["ended_by_outcome"]), "sigma": stats["sigma"]}
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
@@ -200,7 +221,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
         log(f"epoch {epoch:4d} | return {row['mean_return']:+.3f} (max {row['max_return']:+.3f}) "
             f"| decisions {row['mean_decisions']:.2f} | dv {row['mean_dv_mps']:6.1f} m/s "
             f"| loss {row['policy_loss']:+.4f}/{row['value_loss']:.4f} | {stats['outcomes']} "
-            f"| ended by {stats['ended_by']} | {row['seconds']:.0f}s")
+            f"| ended by {stats['ended_by']} | {row['seconds']:.0f}s"
+            + (f" | sigma {stats['sigma']:.4f}" if config.sigma_final is not None else ""))
     return row
 
 
@@ -317,6 +339,8 @@ def main(argv=None) -> int:
     p.add_argument("--seed", type=int)
     p.add_argument("--env-seed", type=int)
     p.add_argument("--sigma", type=float)
+    p.add_argument("--sigma-final", type=float,
+                   help="anneal sigma linearly to this by the last epoch (default: constant sigma)")
     p.add_argument("--coast", choices=COASTS,
                    help="verlet (default, links 1-6) or kepler: the exact orbit above the atmosphere. "
                         "A kepler evaluation is cross-checked with verlet (eval-helmsman-coast-verlet.json)")
