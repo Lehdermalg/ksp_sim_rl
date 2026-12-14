@@ -36,6 +36,21 @@ and leaves u1 to the delta-v alone.
 DONE_THRESHOLD is 0.5 because the untrained policy's sigmoid head starts every output near 0.5:
 at sigma 0.05 a threshold more than about 2 sigma from there would never be explored.
 
+With `direction_encoding="vector"` (C5, the direction arm, #99) the direction is a 2-vector
+instead of u2 alone, and a decision is four numbers:
+
+    u2, u3  which way: the angle of (u2 - 0.5, u3 - 0.5), atan2(u3 - 0.5, u2 - 0.5), from the
+                velocity vector, positive towards radially out: (1, 0.5) is prograde, (0, 0.5)
+                retrograde, (0.5, 1) radially out. At exactly (0.5, 0.5) it is prograde.
+
+Why (C5 link 11): with "angle", the untrained policy's u2 sits at 0.49-0.51, so a burn more than
+90 degrees from prograde needs |u2 - 0.5| >= 0.25, 5 sigma at sigma 0.05; retrograde was never
+sampled and the policies never learned it. With "vector", outputs near (0.5, 0.5) give a
+direction near uniform, and no direction needs a sigmoid at its end: a direction is a vector of
+any length, and a longer one is a more precise one (angle noise about sigma / length). u0, u1 (and
+"done") and the Δv encodings are unchanged. It can't be combined with `done_output`, whose stop
+is also u3.
+
 The orbit is judged at `EPISODE_S` (4000 s, as Gate 0a's evaluation): after the last decision
 the vehicle coasts there unless its orbit is already stable, which in vacuum it keeps.
 
@@ -87,6 +102,10 @@ REWARDS = ("k10", "dv")
 # of 0.118, and sigma 0.05 spreads it by about +-16 m/s instead of +-56; a 450 m/s first burn
 # becomes coarser, about +-75 m/s. The maximum, the dead zone and "done" are unchanged.
 DV_ENCODINGS = ("linear", "squared")
+# How the burn's direction is encoded (#99). "angle": u2 alone, 2 pi (u2 - 0.5) (links 1-10).
+# "vector": the angle of (u2 - 0.5, u3 - 0.5). `encode` writes a vector of length VECTOR_RADIUS.
+DIRECTION_ENCODINGS = ("angle", "vector")
+VECTOR_RADIUS = 0.4
 # How a coast is flown. "verlet": velocity-Verlet steps of COAST_DT_S throughout (links 1-5).
 # "kepler": the exact two-body orbit while above the atmosphere, Verlet steps inside it
 # (simulator speed, part 2). It changes results slightly, so it is opt-in.
@@ -104,8 +123,9 @@ class Burn:
     done: bool = False  # the order ends the episode; without `done_output`, dv 0 is "done"
 
 
-def action_dim(done_output: bool = False) -> int:
-    return ACTION_DIM + 1 if done_output else ACTION_DIM
+def action_dim(done_output: bool = False, direction_encoding: str = "angle") -> int:
+    _check_direction(direction_encoding, done_output)
+    return ACTION_DIM + (1 if done_output else 0) + (1 if direction_encoding == "vector" else 0)
 
 
 def obs_dim(observe_clock: bool = False) -> int:
@@ -117,9 +137,23 @@ def _check_encoding(dv_encoding: str) -> None:
         raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
 
 
-def decode(action, dv_encoding: str = "linear", done_output: bool = False) -> Burn:
+def _check_direction(direction_encoding: str, done_output: bool = False) -> None:
+    if direction_encoding not in DIRECTION_ENCODINGS:
+        raise ValueError(f"direction_encoding must be one of {DIRECTION_ENCODINGS}, not {direction_encoding!r}")
+    if direction_encoding == "vector" and done_output:
+        raise ValueError("direction_encoding 'vector' uses u3, which done_output also uses: not both")
+
+
+def decode(action, dv_encoding: str = "linear", done_output: bool = False, direction_encoding: str = "angle") -> Burn:
     _check_encoding(dv_encoding)
+    _check_direction(direction_encoding, done_output)
     u = np.clip(np.asarray(action, dtype=float).reshape(-1), 0.0, 1.0)
+    if direction_encoding == "vector":
+        if u.size < ACTION_DIM + 1:
+            raise ValueError(f"with direction_encoding 'vector' an action is {ACTION_DIM + 1} numbers, not {u.size}")
+        burn = decode(u[:ACTION_DIM], dv_encoding)
+        burn.angle_rad = math.atan2(u[3] - 0.5, u[2] - 0.5)
+        return burn
     if done_output:
         if u.size < ACTION_DIM + 1:
             raise ValueError(f"with done_output an action is {ACTION_DIM + 1} numbers, not {u.size}")
@@ -138,10 +172,16 @@ def decode(action, dv_encoding: str = "linear", done_output: bool = False) -> Bu
                 done=done)
 
 
-def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False) -> np.ndarray:
+def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False,
+           direction_encoding: str = "angle") -> np.ndarray:
     """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done", and
     so does `burn.done`."""
     _check_encoding(dv_encoding)
+    _check_direction(direction_encoding, done_output)
+    if direction_encoding == "vector":
+        u = encode(burn, dv_encoding)
+        u[2] = 0.5 + VECTOR_RADIUS * math.cos(burn.angle_rad)
+        return np.append(u, 0.5 + VECTOR_RADIUS * math.sin(burn.angle_rad))
     u0 = (burn.true_anomaly_rad % (2.0 * math.pi)) / (2.0 * math.pi)
     u2 = 0.5 + (((burn.angle_rad + math.pi) % (2.0 * math.pi)) - math.pi) / (2.0 * math.pi)
     if done_output:
@@ -210,13 +250,15 @@ class HelmsmanEpisode:
 
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
-                 done_output: bool = False, coast: str = "verlet", observe_clock: bool = False):
+                 done_output: bool = False, coast: str = "verlet", observe_clock: bool = False,
+                 direction_encoding: str = "angle"):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
             raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
         if coast not in COASTS:
             raise ValueError(f"coast must be one of {COASTS}, not {coast!r}")
+        _check_direction(direction_encoding, done_output)
         if int(decisions_max) != decisions_max or decisions_max < 1:
             raise ValueError(f"decisions_max must be a whole number >= 1, not {decisions_max!r}")
         self.ship, self.planet = ship, planet
@@ -227,6 +269,7 @@ class HelmsmanEpisode:
         self.done_output = bool(done_output)
         self.coast = coast
         self.observe_clock = bool(observe_clock)
+        self.direction_encoding = direction_encoding
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
@@ -394,7 +437,7 @@ class HelmsmanEpisode:
         terminal reward."""
         if self.done:
             raise RuntimeError("episode is done")
-        order = decode(action, self.dv_encoding, self.done_output)
+        order = decode(action, self.dv_encoding, self.done_output, self.direction_encoding)
         self.decisions += 1
         if not order.done and order.dv_mps > 0.0:
             self.coast_to(order.true_anomaly_rad)
@@ -488,7 +531,7 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
     ship, planet = episode.ship, episode.planet
     r_t = planet.radius_m + episode.target_alt_m
     if is_on_target(ship, planet, episode.target_alt_m):
-        return encode(Burn(0.0, 0.0, 0.0), episode.dv_encoding, episode.done_output)
+        return encode(Burn(0.0, 0.0, 0.0), episode.dv_encoding, episode.done_output, episode.direction_encoding)
 
     ra, rp = ship.r_apoapsis, ship.r_periapsis
     if not (np.isfinite(ra) and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0):
@@ -498,7 +541,7 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
         v_needed = math.sqrt(2.0 * planet.gravitational_parameter * r_t / (r_now * (r_now + r_t)))
         dv = v_needed - norm2(v)
         return encode(Burn(_now_or(ship, planet, 0.0), abs(dv), 0.0 if dv >= 0.0 else math.pi),
-                      episode.dv_encoding, episode.done_output)
+                      episode.dv_encoding, episode.done_output, episode.direction_encoding)
 
     if abs(ra - r_t) <= apsis_tol_m:
         at_apoapsis = True
@@ -506,7 +549,8 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
         at_apoapsis = False
     else:
         at_apoapsis = abs(rp - r_t) >= abs(ra - r_t)  # fix the worse apsis from the other one
-    return encode(_apsis_burn(ship, planet, at_apoapsis, r_t), episode.dv_encoding, episode.done_output)
+    return encode(_apsis_burn(ship, planet, at_apoapsis, r_t), episode.dv_encoding, episode.done_output,
+                  episode.direction_encoding)
 
 
 def _now_or(ship, planet, nu: float, tol_rad: float = 0.02) -> float:

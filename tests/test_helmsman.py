@@ -636,3 +636,108 @@ class TestSigmaSchedule(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestDirectionVector(unittest.TestCase):
+    """The direction arm (#99, C5 link 11): with `direction_encoding="vector"` the burn's direction
+    is the angle of (u2 - 0.5, u3 - 0.5). Off ("angle"), everything is as before."""
+
+    def test_round_trip_every_direction_both_dv_encodings(self):
+        for enc in DV_ENCODINGS:
+            for deg in range(-180, 180, 15):
+                burn = Burn(1.3, 37.0, math.radians(deg))
+                u = encode(burn, enc, direction_encoding="vector")
+                self.assertEqual(len(u), ACTION_DIM + 1)
+                self.assertTrue(np.all((u[2:] >= 0.1 - 1e-12) & (u[2:] <= 0.9 + 1e-12)))  # never at an end
+                back = decode(u, enc, direction_encoding="vector")
+                self.assertAlmostEqual(back.true_anomaly_rad, burn.true_anomaly_rad, places=12)
+                self.assertAlmostEqual(back.dv_mps, burn.dv_mps, places=9)
+                d = (back.angle_rad - burn.angle_rad + math.pi) % (2 * math.pi) - math.pi
+                self.assertAlmostEqual(d, 0.0, places=12)
+                self.assertFalse(back.done)
+
+    def test_done_and_dv_are_u1s_as_before(self):
+        for enc in DV_ENCODINGS:
+            self.assertTrue(decode(encode(Burn(0.0, 0.0, math.pi), enc, direction_encoding="vector"), enc,
+                                   direction_encoding="vector").done)
+            for u1 in (0.05, DV_DEADZONE, 0.3, 0.7, 1.0):
+                a = decode([0.2, u1, 0.9], enc)
+                b = decode([0.2, u1, 0.9, 0.1], enc, direction_encoding="vector")
+                self.assertEqual((a.true_anomaly_rad, a.dv_mps, a.done), (b.true_anomaly_rad, b.dv_mps, b.done))
+
+    def test_axes(self):
+        v = lambda u2, u3: decode([0.0, 0.5, u2, u3], "squared", direction_encoding="vector").angle_rad
+        self.assertAlmostEqual(v(0.9, 0.5), 0.0)                 # prograde
+        self.assertAlmostEqual(abs(v(0.1, 0.5)), math.pi)        # retrograde, not at a sigmoid's end
+        self.assertAlmostEqual(v(0.5, 0.9), math.pi / 2)         # radially out, as `burn_direction`'s + side
+        self.assertAlmostEqual(v(0.5, 0.1), -math.pi / 2)        # radially in
+        self.assertEqual(v(0.5, 0.5), 0.0)                       # the centre: prograde
+
+    def test_retrograde_is_as_reachable_as_prograde_near_the_untrained_output(self):
+        """The reason for the arm: outputs near 0.5 with sigma 0.05 sample retrograde (|angle| > 90
+        degrees) about half the time with "vector", essentially never with "angle" (5 sigma)."""
+        rng = np.random.default_rng(0)
+        u = np.clip(0.5 + 0.05 * rng.standard_normal((20000, 4)), 0.0, 1.0)
+        vec = np.array([abs(decode(x, "squared", direction_encoding="vector").angle_rad) > math.pi / 2 for x in u])
+        ang = np.array([abs(decode(x[:3], "squared").angle_rad) > math.pi / 2 for x in u])
+        self.assertGreater(vec.mean(), 0.45)
+        self.assertLess(vec.mean(), 0.55)
+        self.assertEqual(ang.sum(), 0)
+
+    def test_action_dim_and_refusals(self):
+        self.assertEqual(action_dim(direction_encoding="vector"), ACTION_DIM + 1)
+        self.assertEqual(action_dim(False, "angle"), ACTION_DIM)
+        with self.assertRaises(ValueError):
+            action_dim(True, "vector")              # done_output's stop is u3 too
+        with self.assertRaises(ValueError):
+            decode([0.5, 0.5, 0.5, 0.5], direction_encoding="vectr")
+        with self.assertRaises(ValueError):
+            decode([0.5, 0.5, 0.5], direction_encoding="vector")  # three numbers
+        with self.assertRaises(ValueError):
+            HelmsmanEpisode.from_environment(
+                Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=0,
+                            start_alt_m=TARGET_ALT, start_other_apsis_alt_m=0.0),
+                done_output=True, direction_encoding="vector")
+
+    def test_angle_default_is_unchanged(self):
+        """Off, `encode`/`decode` are exactly the three-number functions they were."""
+        for enc in DV_ENCODINGS:
+            burn = Burn(2.0, 120.0, -2.5)
+            self.assertTrue(np.array_equal(encode(burn, enc), encode(burn, enc, direction_encoding="angle")))
+            u = [0.3, 0.6, 0.2]
+            self.assertEqual(decode(u, enc), decode(u, enc, direction_encoding="angle"))
+
+    def test_scripted_helmsman_flies_through_the_vector_encoding(self):
+        """The scripted orders stay expressible: start 424249 (C5 link 11) flown on target through
+        `encode`/`decode` with "vector", the same two burns as with "angle"."""
+        from ksp_sim.rl.train_helmsman import new_episode
+        flown = {}
+        for d in ("angle", "vector"):
+            ep = new_episode("hardest", 424249, reward="dv", dv_encoding="squared", decisions_max=10,
+                             coast="kepler", direction_encoding=d)
+            fly(ep, scripted_order)
+            flown[d] = ep
+            self.assertEqual(ep.outcome, "on_target")
+        a, v = flown["angle"], flown["vector"]
+        self.assertEqual(len(a.burns), len(v.burns))
+        for (t1, o1, d1), (t2, o2, d2) in zip(a.burns, v.burns):
+            self.assertAlmostEqual(t1, t2, places=6)
+            self.assertAlmostEqual(o1, o2, places=6)
+        self.assertAlmostEqual(a.ship.r_apoapsis, v.ship.r_apoapsis, delta=1.0)
+        self.assertAlmostEqual(a.ship.r_periapsis, v.ship.r_periapsis, delta=1.0)
+
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+    def test_vector_trains_evaluates_and_reloads(self):
+        """A four-output run trains, records the encoding, and --evaluate-only rebuilds the
+        four-output model from its config."""
+        import json, os
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "4", "--seed", "1",
+                     "--reward", "dv", "--dv-encoding", "squared", "--decisions-max", "10",
+                     "--direction-encoding", "vector"])
+            self.assertEqual(json.load(open(os.path.join(run_dir, "config.json")))["direction_encoding"], "vector")
+            first = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            th.main(["--run-dir", run_dir, "--evaluate-only"])
+            again = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            self.assertEqual(first["hardest"]["per_episode"], again["hardest"]["per_episode"])
