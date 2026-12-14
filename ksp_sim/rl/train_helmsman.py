@@ -28,7 +28,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (COASTS, DECISIONS_MAX, DV_ENCODINGS, OBS_DIM, REWARDS, HelmsmanEpisode, action_dim,
+from ksp_sim.helmsman import (COASTS, DECISIONS_MAX, DV_ENCODINGS, REWARDS, HelmsmanEpisode, action_dim, obs_dim,
                               dv_to_target_mps)
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
@@ -49,6 +49,7 @@ class HelmsmanConfig:
     decisions_max: int = DECISIONS_MAX  # orders per episode; 5 in links 2-4
     done_output: bool = False      # "done" as a fourth output, u1 delta-v only (C5, the "done" arm)
     coast: str = "verlet"          # "verlet" (links 1-6) | "kepler": exact orbit above the atmosphere
+    observe_clock: bool = False    # the share of the 4000 s window left, as a 12th observation (C5)
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -80,12 +81,12 @@ def start_kwargs(start: str) -> dict:
 
 def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear",
                 decisions_max: int = DECISIONS_MAX, done_output: bool = False,
-                coast: str = "verlet") -> HelmsmanEpisode:
+                coast: str = "verlet", observe_clock: bool = False) -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
     return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding,
                                             decisions_max=decisions_max, done_output=done_output,
-                                            coast=coast)
+                                            coast=coast, observe_clock=observe_clock)
 
 
 def policy_forward(model, obs):
@@ -99,7 +100,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     for k in range(config.episodes_per_epoch):
         ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward,
                          dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
-                         done_output=config.done_output, coast=config.coast)
+                         done_output=config.done_output, coast=config.coast,
+                         observe_clock=config.observe_clock)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -150,8 +152,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
         raise FileExistsError(f"{run_dir} already holds a run; pick a new --run-dir")
     tf.keras.utils.set_random_seed(config.seed)
     rng = np.random.default_rng(config.seed)
-    model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
-                                 action_dim=action_dim(config.done_output))
+    model = rl_model.build_model(obs_dim=obs_dim(config.observe_clock), hidden=config.hidden,
+                                 layers=config.layers, action_dim=action_dim(config.done_output))
     optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7,
                                          clipnorm=config.clipnorm)
     json.dump(config.to_dict(), open(os.path.join(run_dir, "config.json"), "w"), indent=2)
@@ -225,17 +227,17 @@ def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
 
 
 def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_max: int = DECISIONS_MAX,
-             done_output: bool = False, coast: str = "verlet") -> dict:
+             done_output: bool = False, coast: str = "verlet", observe_clock: bool = False) -> dict:
     """Fixed grazing start (1 episode: deterministic) and Gate 0a's evaluation: the hardest start
     distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s.
-    `dv_encoding`, `decisions_max` and `done_output` must be the ones the policy trained with
-    (its config's). `coast` may differ from training's; each section records the one flown."""
+    `dv_encoding`, `decisions_max`, `done_output` and `observe_clock` must be the ones the policy
+    trained with (its config's). `coast` may differ from training's; each section records the one flown."""
     out = {}
     for name, start, n in (("fixed_grazing", "grazing", 1), ("hardest", "hardest", episodes)):
         eps = []
         for k in range(n):
             ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding, decisions_max=decisions_max,
-                             done_output=done_output, coast=coast)
+                             done_output=done_output, coast=coast, observe_clock=observe_clock)
             vf = ep.ship.norm_velocity_mps / ep.planet.orbital_velocity_mps(ep.ship.current_alt_m)
             eps.append(episode_summary(fly_deterministic(model, ep), vf))
         dv = [e["dv_spent_mps"] for e in eps]
@@ -308,6 +310,8 @@ def main(argv=None) -> int:
     p.add_argument("--decisions-max", type=int, help=f"orders per episode (default {DECISIONS_MAX})")
     p.add_argument("--done-output", action="store_true", default=None,
                    help='"done" as a fourth output; u1 orders delta-v only, with no dead zone')
+    p.add_argument("--observe-clock", action="store_true", default=None,
+                   help="the share of the 4000 s window left, as a 12th observation")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)
@@ -327,8 +331,8 @@ def main(argv=None) -> int:
             # a trained policy flown with another coast: kept apart from its own evaluation
             config = dataclasses.replace(config, coast=args.coast)
             eval_name = f"eval-helmsman-coast-{args.coast}.json"
-        model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
-                                     action_dim=action_dim(config.done_output))
+        model = rl_model.build_model(obs_dim=obs_dim(config.observe_clock), hidden=config.hidden,
+                                     layers=config.layers, action_dim=action_dim(config.done_output))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
     else:
         overrides = {k: v for k, v in vars(args).items()
@@ -338,11 +342,11 @@ def main(argv=None) -> int:
         os.makedirs(args.run_dir, exist_ok=True)
         train(config, args.run_dir)
         from ksp_sim.rl import model as rl_model
-        model = rl_model.build_model(obs_dim=OBS_DIM, hidden=config.hidden, layers=config.layers,
-                                     action_dim=action_dim(config.done_output))
+        model = rl_model.build_model(obs_dim=obs_dim(config.observe_clock), hidden=config.hidden,
+                                     layers=config.layers, action_dim=action_dim(config.done_output))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
     flown = dict(dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
-                 done_output=config.done_output)
+                 done_output=config.done_output, observe_clock=config.observe_clock)
     result = evaluate(model, coast=config.coast, **flown)
     print_evaluation(result)
     if config.coast == "kepler":

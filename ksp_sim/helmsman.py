@@ -38,6 +38,11 @@ at sigma 0.05 a threshold more than about 2 sigma from there would never be expl
 
 The orbit is judged at `EPISODE_S` (4000 s, as Gate 0a's evaluation): after the last decision
 the vehicle coasts there unless its orbit is already stable, which in vacuum it keeps.
+
+With `observe_clock` (C5, the clock arm) the observation has one more number at its end: the
+share of that window still left, (episode_s - t) / episode_s, in [0, 1]. Without it the policy
+cannot tell an order it has time to fly from one the window will cut off (C5 link 5: seed 1's
+misses end on the clock). Off, the observation is exactly as before (`OBS_DIM` numbers).
 """
 
 import math
@@ -57,7 +62,7 @@ E_MIN = 1.0e-3
 BURN_DT_S = 0.1
 COAST_DT_S = 1.0
 EPISODE_S = 4000.0
-OBS_DIM = 11
+OBS_DIM = 11  # without `observe_clock`; with it, OBS_DIM + 1 (see `obs_dim`)
 ACTION_DIM = 3  # without `done_output`; with it, ACTION_DIM + 1 (see `action_dim`)
 DONE_THRESHOLD = 0.5  # u3 above it is "done", with `done_output`
 
@@ -101,6 +106,10 @@ class Burn:
 
 def action_dim(done_output: bool = False) -> int:
     return ACTION_DIM + 1 if done_output else ACTION_DIM
+
+
+def obs_dim(observe_clock: bool = False) -> int:
+    return OBS_DIM + 1 if observe_clock else OBS_DIM
 
 
 def _check_encoding(dv_encoding: str) -> None:
@@ -201,7 +210,7 @@ class HelmsmanEpisode:
 
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
-                 done_output: bool = False, coast: str = "verlet"):
+                 done_output: bool = False, coast: str = "verlet", observe_clock: bool = False):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
@@ -217,6 +226,7 @@ class HelmsmanEpisode:
         self.decisions_max = decisions_max
         self.done_output = bool(done_output)
         self.coast = coast
+        self.observe_clock = bool(observe_clock)
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
@@ -238,7 +248,7 @@ class HelmsmanEpisode:
     def observe(self) -> np.ndarray:
         ship, planet, tgt = self.ship, self.planet, self.target_alt_m
         if ship.crashed:
-            return np.zeros(OBS_DIM)
+            return np.zeros(obs_dim(self.observe_clock))
         a_t = planet.radius_m + tgt
         v_t = planet.orbital_velocity_mps(tgt)
         e = ship.eccentricity if np.isfinite(ship.eccentricity) else 2.0
@@ -261,6 +271,8 @@ class HelmsmanEpisode:
             ship.total_fuel_mass_kg / fuel0,
             (self.decisions_max - self.decisions) / self.decisions_max,
         ], dtype=float)
+        if self.observe_clock:
+            obs = np.append(obs, min(max((self.episode_s - self.t) / self.episode_s, 0.0), 1.0))
         return np.nan_to_num(np.clip(obs, -5.0, 5.0), nan=0.0)
 
     # ------------------------------------------------------------------- motion

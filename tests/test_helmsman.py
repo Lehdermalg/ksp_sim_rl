@@ -11,8 +11,9 @@ import pytest
 
 from ksp_sim.environment import Environment
 from ksp_sim.helmsman import (ACTION_DIM, CRASH_REWARD, DECISIONS_MAX, DONE_THRESHOLD, DV_DEADZONE,
-                              DV_ENCODINGS, DV_MAX_MPS, Burn, HelmsmanEpisode, action_dim, decode,
-                              dv_to_target_mps, encode, fly, scripted_order, true_anomaly)
+                              DV_ENCODINGS, DV_MAX_MPS, EPISODE_S, OBS_DIM, Burn, HelmsmanEpisode,
+                              action_dim, decode, dv_to_target_mps, encode, fly, obs_dim, scripted_order,
+                              true_anomaly)
 from tests.helpers import TARGET_ALT
 
 HARDEST = 1.0e6
@@ -476,6 +477,77 @@ class TestTraining(unittest.TestCase):
             return np.array([[just_ahead(np.asarray(obs)[0]), 0.05, 0.5, 0.1]]), np.zeros((1, 1))
         e = th.evaluate(burn_policy, episodes=1, done_output=True)["fixed_grazing"]["per_episode"][0]
         self.assertAlmostEqual(e["burns"][0]["ordered_mps"], 50.0, places=1)
+
+
+class TestObserveClock(unittest.TestCase):
+    """The clock arm (C5): with `observe_clock` the observation ends with the share of the
+    4000 s window still left. Off, the observation is exactly as before."""
+
+    def test_off_by_default(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, new_episode
+        self.assertFalse(HelmsmanConfig().observe_clock)
+        ep = new_episode("grazing", 0)
+        self.assertFalse(ep.observe_clock)
+        self.assertEqual((OBS_DIM, obs_dim(), obs_dim(True)), (11, 11, 12))
+        self.assertEqual(ep.observe().shape, (OBS_DIM,))
+
+    def test_the_clock_is_appended_and_the_rest_unchanged(self):
+        from ksp_sim.rl.train_helmsman import new_episode
+        for seed in (424242, 424249):
+            off = new_episode("hardest", seed)
+            on = new_episode("hardest", seed, observe_clock=True)
+            o_off, o_on = off.observe(), on.observe()
+            self.assertEqual(o_on.shape, (OBS_DIM + 1,))
+            np.testing.assert_array_equal(o_on[:OBS_DIM], o_off)
+            self.assertEqual(o_on[-1], 1.0)
+            # the same order flown in both: the motion is the same, and the clock tells the time
+            u = np.array([0.5, DV_DEADZONE + 0.05, 0.5])
+            off.step(u)
+            on.step(u)
+            self.assertEqual(on.t, off.t)
+            self.assertGreater(on.t, 0.0)
+            np.testing.assert_array_equal(on.observe()[:OBS_DIM], off.observe())
+            self.assertAlmostEqual(on.observe()[-1], (EPISODE_S - on.t) / EPISODE_S, places=12)
+
+    def test_the_clock_stays_in_zero_to_one(self):
+        from ksp_sim.rl.train_helmsman import new_episode
+        ep = new_episode("grazing", 0, observe_clock=True)
+        ep.t = EPISODE_S + 50.0
+        self.assertEqual(ep.observe()[-1], 0.0)
+
+    def test_a_crashed_observation_has_the_clock_s_length(self):
+        from ksp_sim.rl.train_helmsman import new_episode
+        ep = new_episode("grazing", 0, observe_clock=True)
+        ep.ship.crashed = True
+        np.testing.assert_array_equal(ep.observe(), np.zeros(OBS_DIM + 1))
+
+    def test_clock_trains_evaluates_and_reloads(self):
+        """A twelve-input run trains, records the flag, and --evaluate-only rebuilds the
+        twelve-input model from its config (the weights would not load into eleven)."""
+        import json, os
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "4", "--seed", "1",
+                     "--reward", "dv", "--dv-encoding", "squared", "--decisions-max", "10", "--observe-clock"])
+            self.assertTrue(json.load(open(os.path.join(run_dir, "config.json")))["observe_clock"])
+            first = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            th.main(["--run-dir", run_dir, "--evaluate-only"])
+            again = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            self.assertEqual(again["hardest"]["per_episode"], first["hardest"]["per_episode"])
+
+    def test_evaluation_flies_the_trained_observation(self):
+        """A policy trained with the clock must be judged with it: it is shown twelve numbers."""
+        from ksp_sim.rl import train_helmsman as th
+        seen = set()
+
+        def policy(obs, training=False):  # done at once; records the observation's length
+            seen.add(np.asarray(obs).shape[1])
+            return np.array([[0.5, 0.0, 0.5]]), np.zeros((1, 1))
+        th.evaluate(policy, episodes=1, observe_clock=True)
+        self.assertEqual(seen, {OBS_DIM + 1})
+        seen.clear()
+        th.evaluate(policy, episodes=1)
+        self.assertEqual(seen, {OBS_DIM})
 
 
 if __name__ == "__main__":
