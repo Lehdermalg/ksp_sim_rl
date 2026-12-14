@@ -318,8 +318,6 @@ roadmap a year or more.
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
-- 2026-12-14: estimates, in active days per gate, are written as predictions and scored at
-  each gate (*Estimates, scored at each gate*).
 - 2026-12-12: Gate 0p, the pilot, sits between Gate 0a and Gate 0b (#59): a pilot that turns
   flies Gate 0a's orders, scripted pilot first.
 - 2026-12-12: Gate 0a counts a layered system (#59): a learned helmsman over the exact executor
