@@ -78,6 +78,20 @@ class TestClassEvaluation(unittest.TestCase):
         last_training_seed = 8 * 100000 + 1000 * 299 + 63
         self.assertTrue(all(last_training_seed < s < OVERSAMPLE_FROM and not 424242 <= s <= 424249 for s in seeds))
 
+    def test_scripted_helmsman_flies_every_lowering_start(self):
+        """Scripted first (CLAUDE.md, Verification): the scripted helmsman puts all 96 starts of
+        the needs-lowering evaluation on target, every subclass, on both coasts, under the arm's
+        options (vector encoding, squared, 10 decisions)."""
+        from ksp_sim.helmsman import fly, scripted_order
+        from ksp_sim.rl.train_helmsman import new_episode
+        for coast in ("kepler", "verlet"):
+            for k, seeds in self.tool.LOWERING_SEEDS.items():
+                for s in seeds:
+                    ep = new_episode("hardest", s, reward="dv", dv_encoding="squared", decisions_max=10,
+                                     coast=coast, direction_encoding="vector")
+                    fly(ep, scripted_order)
+                    self.assertEqual(ep.outcome, "on_target", (coast, k, s))
+
     def test_lowering_evaluation_flies_and_counts(self):
         calls = []
 
