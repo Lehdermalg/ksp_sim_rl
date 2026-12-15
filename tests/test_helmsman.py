@@ -743,3 +743,132 @@ class TestDirectionVector(unittest.TestCase):
             th.main(["--run-dir", run_dir, "--evaluate-only"])
             again = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
             self.assertEqual(first["hardest"]["per_episode"], again["hardest"]["per_episode"])
+
+
+class TestOversampleClass(unittest.TestCase):
+    """Oversampling the starts that need lowering (#102): a share of each epoch's starts comes
+    from the hardest distribution restricted to `needs_lowering` (apoapsis > 80 km, semi-major
+    axis >= 70 km altitude), drawn by rejection from a seed range of its own. Off (share 0),
+    every epoch's seeds are exactly as before."""
+
+    @staticmethod
+    def policy(obs, training=False):  # numpy, no TensorFlow
+        n = np.asarray(obs).shape[0]
+        return np.tile([[0.5, 0.2, 0.5]], (n, 1)), np.zeros((n, 1))
+
+    def test_off_by_default_the_seeds_are_unchanged(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, epoch_seeds
+        c = HelmsmanConfig(env_seed=300000)
+        self.assertEqual(c.oversample_class, 0.0)
+        for epoch in (0, 7, 299):
+            self.assertEqual(epoch_seeds(c, epoch), [300000 + 1000 * epoch + k for k in range(64)])
+
+    def test_a_share_replaces_the_last_episodes_with_class_starts(self):
+        from ksp_sim.rl.train_helmsman import (OVERSAMPLE_FROM, OVERSAMPLE_STRIDE, HelmsmanConfig,
+                                               class_episodes, epoch_seeds, needs_lowering, start_apsides_km)
+        c = HelmsmanConfig(env_seed=400000, oversample_class=0.25)
+        self.assertEqual(class_episodes(c), 16)
+        for epoch in (0, 24, 299):
+            seeds = epoch_seeds(c, epoch)
+            self.assertEqual(len(seeds), 64)
+            self.assertEqual(seeds[:48], [400000 + 1000 * epoch + k for k in range(48)])
+            drawn = seeds[48:]
+            base = OVERSAMPLE_FROM + 1000 * 400000 + OVERSAMPLE_STRIDE * epoch
+            self.assertEqual(len(set(drawn)), 16)
+            self.assertTrue(all(base <= x < base + OVERSAMPLE_STRIDE for x in drawn))
+            # rejection: the first 16 class starts of the range, every seed skipped below the cut
+            self.assertTrue(all(needs_lowering(*start_apsides_km(x)) for x in drawn))
+            self.assertEqual(drawn, sorted(drawn))
+            skipped = set(range(base, drawn[-1] + 1)) - set(drawn)
+            self.assertFalse(any(needs_lowering(*start_apsides_km(x)) for x in skipped))
+            self.assertEqual(epoch_seeds(c, epoch), seeds)  # deterministic
+
+    def test_the_class_ranges_are_disjoint_from_every_other_stream(self):
+        """For C5's env seeds (1-8 x 100000) and 300 epochs: the oversampling ranges lie above
+        training's ordinary seeds, Gate 0a's and the class evaluation's, and don't overlap
+        across runs or epochs."""
+        from ksp_sim.rl.train_helmsman import EVAL_SEED, OVERSAMPLE_FROM, OVERSAMPLE_STRIDE
+        ranges = sorted((OVERSAMPLE_FROM + 1000 * e + OVERSAMPLE_STRIDE * ep,
+                         OVERSAMPLE_FROM + 1000 * e + OVERSAMPLE_STRIDE * (ep + 1))
+                        for e in range(100000, 900000, 100000) for ep in range(300))
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(ranges, ranges[1:])))
+        lowest = ranges[0][0]
+        self.assertGreater(lowest, 8 * 100000 + 1000 * 299 + 63)   # training's ordinary seeds
+        self.assertGreater(lowest, EVAL_SEED + 7)                   # Gate 0a
+        self.assertGreater(lowest, 2_001_440)                       # the class evaluation (#100)
+
+    def test_needs_lowering(self):
+        from ksp_sim.rl.train_helmsman import needs_lowering
+        self.assertTrue(needs_lowering(118.4, 64.6))    # start 424249
+        self.assertTrue(needs_lowering(85.0, 72.0))     # apoapsis above the band, in orbit
+        self.assertTrue(needs_lowering(96.3, 67.7))     # near-orbital: falls through the band too fast
+        self.assertFalse(needs_lowering(80.0, 72.0))    # apoapsis in the band
+        self.assertFalse(needs_lowering(80.5, -24.6))   # suborbital: fall, then raise
+        self.assertFalse(needs_lowering(96.0, 43.0))    # semi-major axis 69.5 km
+        self.assertTrue(needs_lowering(96.0, 44.0))     # 70.0 km
+        # every start of the apoapsis >= 105 km class evaluation (#100) needs lowering
+        import importlib.util, os
+        from ksp_sim.rl.train_helmsman import start_apsides_km
+        path = os.path.join(os.path.dirname(__file__), os.pardir, "tools", "evaluate_class.py")
+        spec = importlib.util.spec_from_file_location("evaluate_class", path)
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        self.assertTrue(all(needs_lowering(*start_apsides_km(x)) for x in tool.CLASS_SEEDS))
+
+    def test_refusals(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig
+        for bad in (-0.1, 1.0, 1.5):
+            with self.assertRaises(ValueError):
+                HelmsmanConfig(oversample_class=bad)
+        with self.assertRaises(ValueError):
+            HelmsmanConfig(oversample_class=0.25, start="grazing")
+        with self.assertRaises(ValueError):          # rounds to no class episode
+            HelmsmanConfig(oversample_class=0.005, episodes_per_epoch=64)
+
+    def test_an_epoch_never_draws_past_its_own_range(self):
+        """The probes stop at OVERSAMPLE_STRIDE: an epoch short of class starts raises rather
+        than reading into the next epoch's range."""
+        from unittest import mock
+        from ksp_sim.rl import train_helmsman as th
+        c = th.HelmsmanConfig(env_seed=100000, oversample_class=0.25)
+        probed = []
+
+        def never(apo, pe):
+            return False
+        real = th.start_apsides_km
+
+        def spy(seed):
+            probed.append(seed)
+            return real(seed) if len(probed) < 3 else (0.0, 0.0)
+        with mock.patch.object(th, "needs_lowering", never), mock.patch.object(th, "start_apsides_km", spy):
+            with self.assertRaises(RuntimeError):
+                th.epoch_seeds(c, 5)
+        base = th.OVERSAMPLE_FROM + 1000 * 100000 + th.OVERSAMPLE_STRIDE * 5
+        self.assertEqual(probed, list(range(base, base + th.OVERSAMPLE_STRIDE)))
+
+    def test_collect_flies_the_drawn_starts(self):
+        from unittest import mock
+        from ksp_sim.rl import train_helmsman as th
+        c = th.HelmsmanConfig(env_seed=200000, episodes_per_epoch=4, oversample_class=0.5, decisions_max=3)
+        flown, real = [], th.new_episode
+
+        def spy(start, seed, **kw):
+            if "reward" in kw:                       # collect's episodes, not the class probes
+                flown.append(seed)
+            return real(start, seed, **kw)
+        with mock.patch.object(th, "new_episode", spy):
+            stats = th.collect(self.policy, c, 3, np.random.default_rng(0))[1]
+        self.assertEqual(flown, th.epoch_seeds(c, 3))
+        self.assertEqual(flown[:2], [203000, 203001])
+        self.assertEqual(sum(stats["outcomes"].values()), 4)
+
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+    def test_oversampled_training_runs_and_records_the_share(self):
+        import json, os
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "4", "--seed", "1",
+                     "--reward", "dv", "--dv-encoding", "squared", "--decisions-max", "3",
+                     "--direction-encoding", "vector", "--oversample-class", "0.25"])
+            self.assertEqual(json.load(open(os.path.join(run_dir, "config.json")))["oversample_class"], 0.25)
+            self.assertTrue(os.path.isfile(os.path.join(run_dir, "eval-helmsman.json")))
