@@ -163,19 +163,22 @@ L5–L8; the other lessons sit in the chains they came from.
   (51/64 against 52/64, not meaningful), and one seed settles at 80 km instead (link 12). The
   `verlet`-trained audit seed reaches all 64 class starts where its `kepler` twin reaches none.
   `Verlet` twins of three `kepler` seeds that reached none put the class on target in 1 of 3, which
-  the rule fixed beforehand reads as seed spread, not a training-coast effect (link 13).
+  the rule fixed beforehand reads as seed spread, not a training-coast effect (link 13). With all
+  8 seeds trained on `verlet` against the same 8 on `kepler`, the needs-lowering starts are 246
+  against 172 of 768, not meaningful; whether a run learns the class follows its training path,
+  not its seed or its coast (seed 1: 55 on `kepler`, 0 on `verlet`; link 14).
 - **Best,** by the pooled count: link 8's setup with σ annealed from 0.05 to 0.01, trained on
   the exact coast: 52/64 on target and 62/64 stable on seeds 1–8, 7, 6, 7 on the gate's seeds
   1–3 (link 10).
-- **Next:** `verlet` twins of the `kepler` seeds that reach the class (1, 5, 8; the owner,
-  2026-12-15), then the oversampling arm (#102): a share of each epoch's starts drawn from those
-  that need lowering, with the vector encoding, on the coast the twins' rule picks (`kepler`
-  unless they read "`verlet` helps"); its design PR fixes the rule and predictions before any
-  run. For the owner (C5, Open, after link 10): whether to tag `gate-0a` at `e85b7d4`. The
-  fallback stays target altitudes of 80, 85 and 90 km. The clock in the observation (#91) stays
-  parked. Arms train with `--coast kepler`, each cross-checked with Verlet, one audit seed per
-  arm also trained with Verlet, and a full Verlet re-run if they disagree (the owner,
-  2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
+- **Next:** the oversampling arm (#102, design merged as #104): a quarter of each epoch's starts
+  drawn from those that need lowering, with the vector encoding, trained on `kepler` (links 13
+  and 14), 8 seeds in two waves of 4 plus a `verlet` audit seed, by the rule and predictions
+  posted on #104 before any run. For the owner (C5, Open, after link 10): whether to tag
+  `gate-0a` at `e85b7d4`. The fallback stays target altitudes of 80, 85 and 90 km. The clock in
+  the observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
+  Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
+  disagree (the owner, 2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's
+  orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
