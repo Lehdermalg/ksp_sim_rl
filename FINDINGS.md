@@ -73,6 +73,7 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-15 | link 10's arm with **the burn direction as a 2-vector** (`--direction-encoding vector`, #100); 424249 on target in 3 seeds | [C5 · 12](findings/C5.md#c5-12) | `60dc7aa` | 8 | 62/64 | 51/64 (8, 7, 6, 6, 8, 7, 6, 3) | 8/12 |
 | 2026-12-15 | the direction arm's **`verlet` twins**, seeds 2, 6, 7 (link 12's open question) | [C5 · 13](findings/C5.md#c5-13) | `a88e844` | 3 | 23/24 | 22/24 (8, 7, 7) | 5/5 |
 | 2026-12-15 | the direction arm on **`verlet` for all 8 seeds**, against the same 8 on `kepler` | [C5 · 14](findings/C5.md#c5-14) | `a88e844` (seed 4 `60dc7aa`) | 8 | 59/64 | 58/64 (7, 8, 6, 8, 7, 7, 7, 8) | 8/9 |
+| 2026-12-15 | the direction arm, `kepler`, with **a quarter of each epoch's starts drawn from those that need lowering** (`--oversample-class 0.25`, #104); 424249 on target in 2 seeds | [C5 · 15](findings/C5.md#c5-15) | `fb67524` | 8 | 63/64 | 53/64 (7, 6, 6, 8, 6, 6, 6, 8) | 5/10 |
 
 The commit is the one the arm trained on, as its link states.
 
@@ -166,16 +167,21 @@ L5–L8; the other lessons sit in the chains they came from.
   the rule fixed beforehand reads as seed spread, not a training-coast effect (link 13). With all
   8 seeds trained on `verlet` against the same 8 on `kepler`, the needs-lowering starts are 246
   against 172 of 768, not meaningful; whether a run learns the class follows its training path,
-  not its seed or its coast (seed 1: 55 on `kepler`, 0 on `verlet`; link 14).
-- **Best,** by the pooled count: link 8's setup with σ annealed from 0.05 to 0.01, trained on
-  the exact coast: 52/64 on target and 62/64 stable on seeds 1–8, 7, 6, 7 on the gate's seeds
-  1–3 (link 10).
-- **Next:** the oversampling arm (#102, design merged as #104): a quarter of each epoch's starts
-  drawn from those that need lowering, with the vector encoding, trained on `kepler` (links 13
-  and 14), 8 seeds in two waves of 4 plus a `verlet` audit seed, by the rule and predictions
-  posted on #104 before any run. For the owner (C5, Open, after link 10): whether to tag
-  `gate-0a` at `e85b7d4`. The fallback stays target altitudes of 80, 85 and 90 km. The clock in
-  the observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
+  not its seed or its coast (seed 1: 55 on `kepler`, 0 on `verlet`; link 14). Drawing a quarter of
+  each epoch's starts from those that need lowering gives 182 against 172 of 768 on them and
+  53 against 51 on Gate 0a, both not meaningful. It concentrates rather than spreads: 2 of 8
+  seeds solve the region (90 and 89 of 96, the class 64 and 61, Gate 0a 8/8), and the other six
+  order no retrograde burn there at all (link 15).
+- **Best,** by the pooled count: the direction arm with oversampling, trained on the exact
+  coast: 53/64 on target and 63/64 stable on seeds 1–8, 7, 6, 6 on the gate's seeds 1–3 (link
+  15), one above link 10's 52/64 and 62/64, not meaningful. The best single policies are
+  `helm-over-s4` and `-s8` (link 15) and `helm-dir-verlet-s4` (link 14): Gate 0a 8/8 with
+  424249, the class 64, 61 and 64 of 64, needs lowering 90, 89 and 88 of 96.
+- **Next:** the owner's choice, between the rule's fallback, target altitudes of 80, 85 and 90
+  km (#104's mapping, link 15), and an alternative the reviewing session is putting to the
+  owner, since the fallback doesn't address whether a run finds the retrograde burn. For the
+  owner (C5, Open, after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
+  observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
   disagree (the owner, 2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's
   orders (Gate 0p, #63).
@@ -238,6 +244,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [12](findings/C5.md#c5-12) | scored, 8/12 held | The burn direction as a 2-vector (`--direction-encoding vector`), link 10's arm otherwise, trained on the exact coast, 8 seeds: Gate 0a 51/64 on target against 52/64, not meaningful; seed 8 drops to 3/8, settling at 80 km. On 64 fixed starts needing a retrograde burn (apoapsis ≥ 105 km): 98/512 against 0/512, from seeds 1, 5 and 8 only (55, 10, 33), inconclusive. 424249 is on target in seeds 1, 5 and 8, the first time. 5 of 8 seeds order retrograde, 3 never do. By the fixed rule the choice is the owner's. The tripwire as written (Gate 0a) is quiet, but the `verlet`-trained audit seed 4 puts all 64 class starts on target against its `kepler` twin's 0: seed spread or training coast, open, one pair. Gate 0a's bar is met on seeds 1–3 (8, 7, 6) under both coasts. |
 | [13](findings/C5.md#c5-13) | scored, 5/5 held | Link 12's open question: the direction arm trained on `verlet` for seeds 2, 6 and 7, which reached 0/64 of the apoapsis ≥ 105 km class on `kepler`. 1 of 3 reaches it (24/64), so by the rule fixed before the runs it is seed spread, and the next arm stays on `kepler`. In sum the `verlet` runs do better, in 3 of 4 pairs (with the audit, 161 against 15 of 384 on the needs-lowering starts), but seeds 2, 6 and 7 were picked as `kepler` failures; the one unselected pair, the audit seed 4, is 64/64 against 0 on the class, a single data point. The same `kepler` weights fly alike on both coasts (4 differ in 2,688 episodes), so any `verlet` effect would come through training. Twins of the `kepler` successes would test it without the selection. |
 | [14](findings/C5.md#c5-14) | scored, 5/5 and 3/4 held | The direction arm trained on `verlet` for all 8 seeds, against the same 8 on `kepler`: needs lowering 246 against 172 of 768, not meaningful by #100's rule; the class 120 against 98, not meaningful; Gate 0a 58 against 51, inconclusive. Of the `kepler` seeds that reached the class, 1 of 3 still does on `verlet` (seed 1 falls from 55 to 0). Both rules read `kepler`, so the oversampling arm stays there. Whether a run learns the class follows the training path, not the seed or the coast. |
+| [15](findings/C5.md#c5-15) | scored, 5/10 held | The direction arm on `kepler` with a quarter of each epoch's starts drawn from those that need lowering (`--oversample-class 0.25`), 8 seeds: needs lowering 182 against 172 of 768, Gate 0a 53 against 51 of 64, the class 125 against 98 of 512, all not meaningful by #100's rule, so #104's mapping reads the fallback (80/85/90 km); which arm is next is the owner's. Seeds 4 and 8 solve the region (90 and 89 of 96, the class 64 and 61, Gate 0a 8/8 with 424249, alike on `verlet`); the other six order no retrograde burn there. The tripwire is quiet (1 of 1,344 outcomes differs). |
 
 ## Lessons
 | lesson | from | one line |
