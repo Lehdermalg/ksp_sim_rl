@@ -36,6 +36,15 @@ from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
 HARDEST = 1.0e6  # a progress signal past the top of the curriculum, as `evaluate` uses
 GRAZING = {"start_alt_m": 75.0e3, "start_other_apsis_alt_m": 0.0}
 EVAL_SEED = 424242  # Gate 0a's evaluation seeds: 424242-424249
+# Oversampling (#102): a share of each epoch's starts drawn from the hardest distribution
+# restricted to a start apoapsis >= OVERSAMPLE_APO_KM, by rejection from their own seed range:
+# OVERSAMPLE_FROM + 1000 * env_seed + OVERSAMPLE_STRIDE * epoch + j, j = 0, 1, ... That range lies
+# above every other seed stream (training's env_seed + 1000 * epoch + k, Gate 0a's 424242-424249,
+# the class evaluation's 2,000,101-2,001,440). For env seeds that are multiples of 100000, as
+# in C5, two runs' ranges are 1e8 apart.
+OVERSAMPLE_APO_KM = 105.0
+OVERSAMPLE_FROM = 100_000_000
+OVERSAMPLE_STRIDE = 2000   # probes per epoch: ~66 class starts expected, a share of 16 needs far fewer
 
 METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_dv_mps", "outcomes",
                  "policy_loss", "value_loss", "seconds", "ended_by", "ended_by_outcome", "sigma"]
@@ -51,6 +60,7 @@ class HelmsmanConfig:
     coast: str = "verlet"          # "verlet" (links 1-6) | "kepler": exact orbit above the atmosphere
     observe_clock: bool = False    # the share of the 4000 s window left, as a 12th observation (C5)
     direction_encoding: str = "angle"  # "vector": the burn's direction as a 2-vector, u2 and u3 (#99)
+    oversample_class: float = 0.0  # share of each epoch's starts with apoapsis >= 105 km (#102); 0: off
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -71,6 +81,14 @@ class HelmsmanConfig:
 
     def __post_init__(self):
         _check_direction(self.direction_encoding, self.done_output)
+        if not 0.0 <= self.oversample_class < 1.0:
+            raise ValueError(f"oversample_class is a share in [0, 1), not {self.oversample_class!r}")
+        if self.oversample_class > 0.0:
+            if self.start != "hardest":
+                raise ValueError("oversample_class draws from the hardest start distribution only")
+            if class_episodes(self) < 1:
+                raise ValueError(f"oversample_class {self.oversample_class} gives no class episode "
+                                 f"in {self.episodes_per_epoch}")
         if self.sigma_final is not None and not self.sigma_final > 0.0:
             raise ValueError(f"sigma_final must be > 0 (the log-probabilities divide by it), "
                              f"not {self.sigma_final!r}")
@@ -88,6 +106,36 @@ def sigma_at(config: HelmsmanConfig, epoch: int) -> float:
         return config.sigma
     f = epoch / (config.epochs - 1)
     return (1.0 - f) * config.sigma + f * config.sigma_final
+
+
+def class_episodes(config: HelmsmanConfig) -> int:
+    """How many of each epoch's episodes come from the class: round(share x episodes)."""
+    return int(round(config.oversample_class * config.episodes_per_epoch))
+
+
+def class_start_apoapsis_km(seed: int) -> float:
+    ep = new_episode("hardest", seed)
+    return (ep.ship.r_apoapsis - ep.planet.radius_m) / 1e3
+
+
+def epoch_seeds(config: HelmsmanConfig, epoch: int) -> list:
+    """The env seeds of one epoch's episodes. Off (share 0): env_seed + 1000 * epoch + k for every
+    k, as always. On: the first episodes_per_epoch - n of those, then n class starts, the first n
+    seeds of the epoch's own oversampling range whose start apoapsis is >= OVERSAMPLE_APO_KM."""
+    n = class_episodes(config)
+    seeds = [config.env_seed + 1000 * epoch + k for k in range(config.episodes_per_epoch - n)]
+    if n:
+        base = OVERSAMPLE_FROM + 1000 * config.env_seed + OVERSAMPLE_STRIDE * epoch
+        found = []
+        for x in range(base, base + OVERSAMPLE_STRIDE):
+            if class_start_apoapsis_km(x) >= OVERSAMPLE_APO_KM:
+                found.append(x)
+                if len(found) == n:
+                    break
+        if len(found) < n:
+            raise RuntimeError(f"epoch {epoch}: {len(found)} class starts in {OVERSAMPLE_STRIDE} probes, {n} needed")
+        seeds += found[:n]
+    return seeds
 
 
 def start_kwargs(start: str) -> dict:
@@ -121,8 +169,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     sigma = sigma_at(config, epoch)
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
-    for k in range(config.episodes_per_epoch):
-        ep = new_episode(config.start, config.env_seed + 1000 * epoch + k, reward=config.reward,
+    for seed in epoch_seeds(config, epoch):
+        ep = new_episode(config.start, seed, reward=config.reward,
                          dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
                          done_output=config.done_output, coast=config.coast,
                          observe_clock=config.observe_clock, direction_encoding=config.direction_encoding)
@@ -342,6 +390,8 @@ def main(argv=None) -> int:
                    help="the share of the 4000 s window left, as a 12th observation")
     p.add_argument("--direction-encoding", choices=DIRECTION_ENCODINGS,
                    help="angle (default, u2 alone) or vector: the burn's direction as the 2-vector (u2, u3)")
+    p.add_argument("--oversample-class", type=float,
+                   help="share of each epoch's starts drawn with start apoapsis >= 105 km (#102; default 0, off)")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)
