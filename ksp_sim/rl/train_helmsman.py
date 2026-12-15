@@ -37,14 +37,16 @@ HARDEST = 1.0e6  # a progress signal past the top of the curriculum, as `evaluat
 GRAZING = {"start_alt_m": 75.0e3, "start_other_apsis_alt_m": 0.0}
 EVAL_SEED = 424242  # Gate 0a's evaluation seeds: 424242-424249
 # Oversampling (#102): a share of each epoch's starts drawn from the hardest distribution
-# restricted to a start apoapsis >= OVERSAMPLE_APO_KM, by rejection from their own seed range:
+# restricted to the starts that need lowering (`needs_lowering`), by rejection from their own
+# seed range:
 # OVERSAMPLE_FROM + 1000 * env_seed + OVERSAMPLE_STRIDE * epoch + j, j = 0, 1, ... That range lies
 # above every other seed stream (training's env_seed + 1000 * epoch + k, Gate 0a's 424242-424249,
 # the class evaluation's 2,000,101-2,001,440). For env seeds that are multiples of 100000, as
 # in C5, two runs' ranges are 1e8 apart.
-OVERSAMPLE_APO_KM = 105.0
+LOWERING_APO_KM = 80.0     # above the target band's top
+LOWERING_SMA_KM = 70.0     # semi-major axis altitude, (apoapsis + periapsis) / 2
 OVERSAMPLE_FROM = 100_000_000
-OVERSAMPLE_STRIDE = 2000   # probes per epoch: ~66 class starts expected, a share of 16 needs far fewer
+OVERSAMPLE_STRIDE = 2000   # probes per epoch: ~180 such starts expected, a share of 16 needs far fewer
 
 METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_dv_mps", "outcomes",
                  "policy_loss", "value_loss", "seconds", "ended_by", "ended_by_outcome", "sigma"]
@@ -60,7 +62,7 @@ class HelmsmanConfig:
     coast: str = "verlet"          # "verlet" (links 1-6) | "kepler": exact orbit above the atmosphere
     observe_clock: bool = False    # the share of the 4000 s window left, as a 12th observation (C5)
     direction_encoding: str = "angle"  # "vector": the burn's direction as a 2-vector, u2 and u3 (#99)
-    oversample_class: float = 0.0  # share of each epoch's starts with apoapsis >= 105 km (#102); 0: off
+    oversample_class: float = 0.0  # share of each epoch's starts that need lowering (#102); 0: off
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -113,22 +115,31 @@ def class_episodes(config: HelmsmanConfig) -> int:
     return int(round(config.oversample_class * config.episodes_per_epoch))
 
 
-def class_start_apoapsis_km(seed: int) -> float:
+def needs_lowering(apoapsis_km: float, periapsis_km: float) -> bool:
+    """A start whose apoapsis is above the target band and whose orbit doesn't fall through
+    the band below circular speed: apoapsis > 80 km and semi-major axis >= 70 km altitude.
+    Link 10's policies put about 1 % of these on target and 93-100 % of the rest (#102)."""
+    return apoapsis_km > LOWERING_APO_KM and (apoapsis_km + periapsis_km) / 2.0 >= LOWERING_SMA_KM
+
+
+def start_apsides_km(seed: int) -> tuple:
+    """A hardest start's apoapsis and periapsis altitude, km."""
     ep = new_episode("hardest", seed)
-    return (ep.ship.r_apoapsis - ep.planet.radius_m) / 1e3
+    R = ep.planet.radius_m
+    return (ep.ship.r_apoapsis - R) / 1e3, (ep.ship.r_periapsis - R) / 1e3
 
 
 def epoch_seeds(config: HelmsmanConfig, epoch: int) -> list:
     """The env seeds of one epoch's episodes. Off (share 0): env_seed + 1000 * epoch + k for every
     k, as always. On: the first episodes_per_epoch - n of those, then n class starts, the first n
-    seeds of the epoch's own oversampling range whose start apoapsis is >= OVERSAMPLE_APO_KM."""
+    seeds of the epoch's own oversampling range whose start `needs_lowering`."""
     n = class_episodes(config)
     seeds = [config.env_seed + 1000 * epoch + k for k in range(config.episodes_per_epoch - n)]
     if n:
         base = OVERSAMPLE_FROM + 1000 * config.env_seed + OVERSAMPLE_STRIDE * epoch
         found = []
         for x in range(base, base + OVERSAMPLE_STRIDE):
-            if class_start_apoapsis_km(x) >= OVERSAMPLE_APO_KM:
+            if needs_lowering(*start_apsides_km(x)):
                 found.append(x)
                 if len(found) == n:
                     break
@@ -391,7 +402,8 @@ def main(argv=None) -> int:
     p.add_argument("--direction-encoding", choices=DIRECTION_ENCODINGS,
                    help="angle (default, u2 alone) or vector: the burn's direction as the 2-vector (u2, u3)")
     p.add_argument("--oversample-class", type=float,
-                   help="share of each epoch's starts drawn with start apoapsis >= 105 km (#102; default 0, off)")
+                   help="share of each epoch's starts drawn from those that need lowering: apoapsis > 80 km "
+                        "and semi-major axis >= 70 km altitude (#102; default 0, off)")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)

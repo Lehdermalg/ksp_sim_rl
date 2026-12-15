@@ -61,6 +61,38 @@ class TestClassEvaluation(unittest.TestCase):
             else:
                 self.assertNotIn("vector_length_median", out["census"]["class"])
 
+    def test_lowering_seeds_are_the_named_ones(self):
+        """#102's second evaluation: 16 named starts in each of six subclasses, all needing
+        lowering, each in its subclass, disjoint from the first evaluation, training and Gate 0a."""
+        from ksp_sim.rl.train_helmsman import OVERSAMPLE_FROM, needs_lowering, start_apsides_km
+        t = self.tool
+        self.assertEqual(t.find_lowering_seeds(), t.LOWERING_SEEDS)
+        seeds = [s for k in t.LOWERING_SUBCLASSES for s in t.LOWERING_SEEDS[k]]
+        self.assertEqual(len(set(seeds)), 96)
+        for k, v in t.LOWERING_SEEDS.items():
+            for s in v:
+                apo, pe = start_apsides_km(s)
+                self.assertTrue(needs_lowering(apo, pe))
+                self.assertEqual(t.lowering_subclass(apo, pe), k)
+        self.assertFalse(set(seeds) & set(t.CLASS_SEEDS))
+        last_training_seed = 8 * 100000 + 1000 * 299 + 63
+        self.assertTrue(all(last_training_seed < s < OVERSAMPLE_FROM and not 424242 <= s <= 424249 for s in seeds))
+
+    def test_lowering_evaluation_flies_and_counts(self):
+        calls = []
+
+        def policy(obs):
+            calls.append(1)
+            return np.array([0.0, 0.25, 0.1, 0.5] if len(calls) % 2 else [0.0, 0.0, 0.1, 0.5])
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, done_output=False,
+                    observe_clock=False, direction_encoding="vector")
+        out = self.tool.evaluate_lowering(policy, "kepler", opts)
+        self.assertEqual(out["lowering"]["episodes"], 96)
+        self.assertEqual(set(out["lowering"]["per_subclass"]), set(self.tool.LOWERING_SUBCLASSES))
+        self.assertEqual(sum(out["lowering"]["per_subclass"].values()), out["lowering"]["on_target"])
+        self.assertEqual(out["census"]["retrograde_abs_gt_90"], out["census"]["orders_ge_1mps"])
+        self.assertIn("cross_check", out)
+
     def test_flown_options_require_the_training_options(self):
         """A config without `decisions_max` (or `reward`, `dv_encoding`) is refused, not flown
         under a default it never trained with; the later flags default to off."""

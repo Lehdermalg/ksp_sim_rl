@@ -19,6 +19,14 @@ The starts are fixed before the arm's runs: the first 64 environment seeds from 
 hardest-start draw has its apoapsis at 105 km or more. That range is disjoint from every training
 seed of the C5 arms (env seed = seed x 100000 + 1000 x epoch + episode, at most 1,099,063 for
 seeds 1-8) and from Gate 0a's 424242-424249. `test_class_seeds_are_the_named_ones` re-derives them.
+
+A second evaluation (#102), written to `eval-class-lowering.json`: the starts that need lowering
+(`needs_lowering`: apoapsis > 80 km and semi-major axis >= 70 km altitude), 16 in each of six
+subclasses by start apoapsis (80-105, >= 105 km) and periapsis (< 70, 70-80, >= 80 km), the first
+16 of each from env seed 2,100,000 up (`LOWERING_SEEDS`), flown and cross-checked the same way,
+with on target per subclass and the census. Its range is disjoint from the first's, from
+training's (ordinary seeds at most 1,099,063, oversampled ones from 100,000,000 up) and from
+Gate 0a's.
 """
 import json
 import math
@@ -29,7 +37,7 @@ import numpy as np
 
 import ksp_sim
 from ksp_sim.helmsman import action_dim, decode, obs_dim
-from ksp_sim.rl.train_helmsman import EVAL_SEED, new_episode, policy_forward
+from ksp_sim.rl.train_helmsman import EVAL_SEED, needs_lowering, new_episode, policy_forward, start_apsides_km
 
 # L5: the package must come from this tree, not from an installed copy
 assert os.path.realpath(ksp_sim.__file__).startswith(os.path.realpath(os.getcwd())), ksp_sim.__file__
@@ -45,6 +53,43 @@ CLASS_SEEDS = (
     2001287, 2001299, 2001324, 2001328, 2001340, 2001358, 2001399, 2001436, 2001440,
 )
 OUT_NAME = "eval-class-apo105.json"
+
+LOWERING_FROM = 2_100_000
+LOWERING_SUBCLASSES = ("apo80-105/pe<70", "apo80-105/pe70-80", "apo80-105/pe>=80",
+                       "apo>=105/pe<70", "apo>=105/pe70-80", "apo>=105/pe>=80")
+LOWERING_SEEDS = {
+    "apo80-105/pe<70": (2100047, 2100086, 2100103, 2100108, 2100126, 2100242, 2100255, 2100444,
+                        2100452, 2100495, 2100541, 2100575, 2100611, 2100621, 2100750, 2100813),
+    "apo80-105/pe70-80": (2100050, 2100092, 2100183, 2100266, 2100305, 2100359, 2100670, 2100710,
+                          2100717, 2100722, 2100779, 2100803, 2100815, 2100922, 2101054, 2101124),
+    "apo80-105/pe>=80": (2100028, 2100062, 2100159, 2100243, 2100327, 2100368, 2100427, 2100491,
+                         2100585, 2100679, 2100711, 2100788, 2100900, 2100939, 2100968, 2101103),
+    "apo>=105/pe<70": (2100080, 2100106, 2100357, 2100476, 2100569, 2100614, 2100798, 2100903,
+                       2100926, 2101060, 2101484, 2101617, 2101768, 2101887, 2101910, 2102038),
+    "apo>=105/pe70-80": (2100157, 2100185, 2100240, 2100267, 2100334, 2100350, 2100612, 2100702,
+                         2100727, 2100821, 2100921, 2101007, 2101012, 2101061, 2101093, 2101120),
+    "apo>=105/pe>=80": (2100093, 2100155, 2100169, 2100182, 2100191, 2100228, 2100237, 2100297,
+                        2100410, 2100517, 2100545, 2100731, 2100791, 2100884, 2100890, 2101050),
+}
+LOWERING_OUT_NAME = "eval-class-lowering.json"
+
+
+def lowering_subclass(apoapsis_km, periapsis_km):
+    return (("apo80-105" if apoapsis_km < 105.0 else "apo>=105") + "/"
+            + ("pe<70" if periapsis_km < 70.0 else "pe70-80" if periapsis_km < 80.0 else "pe>=80"))
+
+
+def find_lowering_seeds(n=16):
+    """The first `n` seeds of each subclass from LOWERING_FROM up among the starts that need lowering."""
+    got, x = {k: [] for k in LOWERING_SUBCLASSES}, LOWERING_FROM
+    while min(len(v) for v in got.values()) < n:
+        apo, pe = start_apsides_km(x)
+        if needs_lowering(apo, pe):
+            k = lowering_subclass(apo, pe)
+            if len(got[k]) < n:
+                got[k].append(x)
+        x += 1
+    return {k: tuple(v) for k, v in got.items()}
 
 
 def find_class_seeds(n=64):
@@ -123,6 +168,28 @@ def evaluate_class(policy, coast, opts):
     return out
 
 
+def evaluate_lowering(policy, coast, opts):
+    """The second evaluation (#102): LOWERING_SEEDS, on target per subclass, the census, and a
+    verlet re-fly when the coast is kepler."""
+    seeds = [s for k in LOWERING_SUBCLASSES for s in LOWERING_SEEDS[k]]
+    eps = [summary(*fly(policy, s, coast, opts)) for s in seeds]
+    out = {"coast": coast, "seeds": {k: list(v) for k, v in LOWERING_SEEDS.items()},
+           "lowering": {"episodes": len(eps), "on_target": sum(e["outcome"] == "on_target" for e in eps),
+                        "stable": sum(e["outcome"] in ("on_target", "stable") for e in eps),
+                        "per_subclass": {k: sum(e["outcome"] == "on_target" for e in eps[16 * i:16 * i + 16])
+                                         for i, k in enumerate(LOWERING_SUBCLASSES)},
+                        "per_episode": eps},
+           "census": census([e["orders"] for e in eps])}
+    if coast == "kepler":
+        other = [summary(*fly(policy, s, "verlet", opts)) for s in seeds]
+        out["cross_check"] = {
+            "verlet_on_target": sum(e["outcome"] == "on_target" for e in other),
+            "verlet_stable": sum(e["outcome"] in ("on_target", "stable") for e in other),
+            "outcomes_differ": [[i, a["outcome"], b["outcome"]] for i, (a, b) in enumerate(zip(eps, other))
+                                if a["outcome"] != b["outcome"]]}
+    return out
+
+
 def load_policy(run_dir):
     from ksp_sim.rl import model as rl_model
     cfg = json.load(open(os.path.join(run_dir, "config.json")))
@@ -148,6 +215,13 @@ def main(argv=None):
         print(f"{d}: class {c['on_target']}/64 on target, {c['stable']}/64 stable; census {out['census']}"
               + (f"; verlet {out['cross_check']['verlet_on_target']}/64, differ {len(out['cross_check']['outcomes_differ'])}"
                  if "cross_check" in out else ""))
+        low = evaluate_lowering(policy, cfg.get("coast", "verlet"), flown_options(cfg))
+        with open(os.path.join(d, LOWERING_OUT_NAME), "w") as f:
+            json.dump(low, f, indent=1)
+        print(f"{d}: lowering {low['lowering']['on_target']}/96 on target {low['lowering']['per_subclass']}; "
+              f"census {low['census']}"
+              + (f"; verlet {low['cross_check']['verlet_on_target']}/96, differ {len(low['cross_check']['outcomes_differ'])}"
+                 if "cross_check" in low else ""))
     return 0
 
 

@@ -746,10 +746,10 @@ class TestDirectionVector(unittest.TestCase):
 
 
 class TestOversampleClass(unittest.TestCase):
-    """Oversampling the starts that need a retrograde burn (#102): a share of each epoch's
-    starts comes from the hardest distribution restricted to a start apoapsis >= 105 km, drawn
-    by rejection from a seed range of its own. Off (share 0), every epoch's seeds are exactly
-    as before."""
+    """Oversampling the starts that need lowering (#102): a share of each epoch's starts comes
+    from the hardest distribution restricted to `needs_lowering` (apoapsis > 80 km, semi-major
+    axis >= 70 km altitude), drawn by rejection from a seed range of its own. Off (share 0),
+    every epoch's seeds are exactly as before."""
 
     @staticmethod
     def policy(obs, training=False):  # numpy, no TensorFlow
@@ -764,9 +764,8 @@ class TestOversampleClass(unittest.TestCase):
             self.assertEqual(epoch_seeds(c, epoch), [300000 + 1000 * epoch + k for k in range(64)])
 
     def test_a_share_replaces_the_last_episodes_with_class_starts(self):
-        from ksp_sim.rl.train_helmsman import (OVERSAMPLE_APO_KM, OVERSAMPLE_FROM, OVERSAMPLE_STRIDE,
-                                               HelmsmanConfig, class_episodes, class_start_apoapsis_km,
-                                               epoch_seeds)
+        from ksp_sim.rl.train_helmsman import (OVERSAMPLE_FROM, OVERSAMPLE_STRIDE, HelmsmanConfig,
+                                               class_episodes, epoch_seeds, needs_lowering, start_apsides_km)
         c = HelmsmanConfig(env_seed=400000, oversample_class=0.25)
         self.assertEqual(class_episodes(c), 16)
         for epoch in (0, 24, 299):
@@ -778,10 +777,10 @@ class TestOversampleClass(unittest.TestCase):
             self.assertEqual(len(set(drawn)), 16)
             self.assertTrue(all(base <= x < base + OVERSAMPLE_STRIDE for x in drawn))
             # rejection: the first 16 class starts of the range, every seed skipped below the cut
-            self.assertTrue(all(class_start_apoapsis_km(x) >= OVERSAMPLE_APO_KM for x in drawn))
+            self.assertTrue(all(needs_lowering(*start_apsides_km(x)) for x in drawn))
             self.assertEqual(drawn, sorted(drawn))
             skipped = set(range(base, drawn[-1] + 1)) - set(drawn)
-            self.assertTrue(all(class_start_apoapsis_km(x) < OVERSAMPLE_APO_KM for x in skipped))
+            self.assertFalse(any(needs_lowering(*start_apsides_km(x)) for x in skipped))
             self.assertEqual(epoch_seeds(c, epoch), seeds)  # deterministic
 
     def test_the_class_ranges_are_disjoint_from_every_other_stream(self):
@@ -798,14 +797,23 @@ class TestOversampleClass(unittest.TestCase):
         self.assertGreater(lowest, EVAL_SEED + 7)                   # Gate 0a
         self.assertGreater(lowest, 2_001_440)                       # the class evaluation (#100)
 
-    def test_the_class_cut_is_the_class_evaluations(self):
+    def test_needs_lowering(self):
+        from ksp_sim.rl.train_helmsman import needs_lowering
+        self.assertTrue(needs_lowering(118.4, 64.6))    # start 424249
+        self.assertTrue(needs_lowering(85.0, 72.0))     # apoapsis above the band, in orbit
+        self.assertTrue(needs_lowering(96.3, 67.7))     # near-orbital: falls through the band too fast
+        self.assertFalse(needs_lowering(80.0, 72.0))    # apoapsis in the band
+        self.assertFalse(needs_lowering(80.5, -24.6))   # suborbital: fall, then raise
+        self.assertFalse(needs_lowering(96.0, 43.0))    # semi-major axis 69.5 km
+        self.assertTrue(needs_lowering(96.0, 44.0))     # 70.0 km
+        # every start of the apoapsis >= 105 km class evaluation (#100) needs lowering
         import importlib.util, os
-        from ksp_sim.rl.train_helmsman import OVERSAMPLE_APO_KM
+        from ksp_sim.rl.train_helmsman import start_apsides_km
         path = os.path.join(os.path.dirname(__file__), os.pardir, "tools", "evaluate_class.py")
         spec = importlib.util.spec_from_file_location("evaluate_class", path)
         tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tool)
-        self.assertEqual(OVERSAMPLE_APO_KM, tool.CLASS_APO_KM)
+        self.assertTrue(all(needs_lowering(*start_apsides_km(x)) for x in tool.CLASS_SEEDS))
 
     def test_refusals(self):
         from ksp_sim.rl.train_helmsman import HelmsmanConfig
