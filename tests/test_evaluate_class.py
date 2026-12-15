@@ -90,6 +90,8 @@ class TestClassEvaluation(unittest.TestCase):
         self.assertEqual(out["lowering"]["episodes"], 96)
         self.assertEqual(set(out["lowering"]["per_subclass"]), set(self.tool.LOWERING_SUBCLASSES))
         self.assertEqual(sum(out["lowering"]["per_subclass"].values()), out["lowering"]["on_target"])
+        self.assertEqual(out["lowering"]["sma_70_75"]["episodes"], 5)  # all in apo80-105/pe<70
+        self.assertLessEqual(out["lowering"]["sma_70_75"]["on_target"], out["lowering"]["per_subclass"]["apo80-105/pe<70"])
         self.assertEqual(out["census"]["retrograde_abs_gt_90"], out["census"]["orders_ge_1mps"])
         self.assertIn("cross_check", out)
 

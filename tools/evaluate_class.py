@@ -178,6 +178,12 @@ def evaluate_lowering(policy, coast, opts):
                         "stable": sum(e["outcome"] in ("on_target", "stable") for e in eps),
                         "per_subclass": {k: sum(e["outcome"] == "on_target" for e in eps[16 * i:16 * i + 16])
                                          for i, k in enumerate(LOWERING_SUBCLASSES)},
+                        # the semi-major axis band 70-75 km: below R + 75 km the band is crossed
+                        # below circular speed, so prograde and radial can finish it; the 70 km cut
+                        # is empirical, and a gain here is not read as a learnt retrograde burn
+                        "sma_70_75": {"episodes": sum(70.0 <= sum(start_apsides_km(s)) / 2.0 < 75.0 for s in seeds),
+                                      "on_target": sum(e["outcome"] == "on_target" for s, e in zip(seeds, eps)
+                                                       if 70.0 <= sum(start_apsides_km(s)) / 2.0 < 75.0)},
                         "per_episode": eps},
            "census": census([e["orders"] for e in eps])}
     if coast == "kepler":
@@ -218,7 +224,8 @@ def main(argv=None):
         low = evaluate_lowering(policy, cfg.get("coast", "verlet"), flown_options(cfg))
         with open(os.path.join(d, LOWERING_OUT_NAME), "w") as f:
             json.dump(low, f, indent=1)
-        print(f"{d}: lowering {low['lowering']['on_target']}/96 on target {low['lowering']['per_subclass']}; "
+        print(f"{d}: lowering {low['lowering']['on_target']}/96 on target {low['lowering']['per_subclass']}, "
+              f"sma 70-75 {low['lowering']['sma_70_75']}; "
               f"census {low['census']}"
               + (f"; verlet {low['cross_check']['verlet_on_target']}/96, differ {len(low['cross_check']['outcomes_differ'])}"
                  if "cross_check" in low else ""))

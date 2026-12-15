@@ -825,6 +825,27 @@ class TestOversampleClass(unittest.TestCase):
         with self.assertRaises(ValueError):          # rounds to no class episode
             HelmsmanConfig(oversample_class=0.005, episodes_per_epoch=64)
 
+    def test_an_epoch_never_draws_past_its_own_range(self):
+        """The probes stop at OVERSAMPLE_STRIDE: an epoch short of class starts raises rather
+        than reading into the next epoch's range."""
+        from unittest import mock
+        from ksp_sim.rl import train_helmsman as th
+        c = th.HelmsmanConfig(env_seed=100000, oversample_class=0.25)
+        probed = []
+
+        def never(apo, pe):
+            return False
+        real = th.start_apsides_km
+
+        def spy(seed):
+            probed.append(seed)
+            return real(seed) if len(probed) < 3 else (0.0, 0.0)
+        with mock.patch.object(th, "needs_lowering", never), mock.patch.object(th, "start_apsides_km", spy):
+            with self.assertRaises(RuntimeError):
+                th.epoch_seeds(c, 5)
+        base = th.OVERSAMPLE_FROM + 1000 * 100000 + th.OVERSAMPLE_STRIDE * 5
+        self.assertEqual(probed, list(range(base, base + th.OVERSAMPLE_STRIDE)))
+
     def test_collect_flies_the_drawn_starts(self):
         from unittest import mock
         from ksp_sim.rl import train_helmsman as th
