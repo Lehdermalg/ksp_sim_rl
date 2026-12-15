@@ -70,6 +70,7 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-14 | the same, **seeds 6–8** (option (b)), trained on `kepler` | [C5 · 9](findings/C5.md#c5-9) | `94028ad` | 3 | 18/24 | 12/24 (6, 5, 1) | 3/5 |
 | 2026-12-14 | its `verlet` twin: link 5's setup, seeds 6–8 | [C5 · 9](findings/C5.md#c5-9) | `94028ad` | 3 | 17/24 | 14/24 (7, 5, 2) | (above) |
 | 2026-12-14 | Δv-to-target, squared, 10 decisions, `kepler`, **σ annealed 0.05 → 0.01** (#93); Gate 0a's bar met on seeds 1–3 | [C5 · 10](findings/C5.md#c5-10) | `e85b7d4` | 8 | 62/64 | **52/64** (7, 6, 7, 6, 7, 7, 6, 6) | 5/8 |
+| 2026-12-15 | link 10's arm with **the burn direction as a 2-vector** (`--direction-encoding vector`, #100); 424249 on target in 3 seeds | [C5 · 12](findings/C5.md#c5-12) | `60dc7aa` | 8 | 62/64 | 51/64 (8, 7, 6, 6, 8, 7, 6, 3) | 8/12 |
 
 The commit is the one the arm trained on, as its link states.
 
@@ -154,18 +155,26 @@ L5–L8; the other lessons sit in the chains they came from.
   policies never order a retrograde burn. All 8 seeds' burn directions stay between radially in
   and radially out, never past them, and seeds 1–3's sit in one quadrant, prograde to radially
   out. Forcing the retrograde burn fixes the episode. The 70 km halving punishes trying
-  it only at σ 0.05 (link 11).
+  it only at σ 0.05 (link 11). With the direction as a 2-vector, retrograde becomes reachable
+  and 5 of 8 seeds order it, but only 3 use it to reach the class (55, 10 and 33 of 64; 98/512
+  against 0/512, inconclusive) and 424249 (on target for the first time). Gate 0a is unchanged
+  (51/64 against 52/64, not meaningful), and one seed settles at 80 km instead (link 12). The
+  `verlet`-trained audit seed reaches all 64 class starts where its `kepler` twin reaches none;
+  whether that is seed spread or the training coast is open.
 - **Best,** by the pooled count: link 8's setup with σ annealed from 0.05 to 0.01, trained on
   the exact coast: 52/64 on target and 62/64 stable on seeds 1–8, 7, 6, 7 on the gate's seeds
   1–3 (link 10).
-- **Next:** for the owner (C5, Open, after links 10 and 11): whether to tag `gate-0a` at
-  `e85b7d4`. The next arm is the reward's belt (the owner, 2026-12-14), and if it doesn't help
-  enough, target altitudes of 80, 85 and 90 km. Link 11 finds the halving isn't what keeps
-  424249 off target, and points at the direction encoding instead; the choice stays the owner's.
-  Any arm's reading rule needs #95's two fixes first. The clock in the observation (#91) stays
-  parked. Arms train with `--coast kepler`, each cross-checked with Verlet, one audit seed per
-  arm also trained with Verlet, and a full Verlet re-run if they disagree (the owner,
-  2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's orders (Gate 0p, #63).
+- **Next:** for the owner (C5, Open, after links 10 and 12): whether to tag `gate-0a` at
+  `e85b7d4`. The direction arm is scored (link 12): not meaningful on Gate 0a, inconclusive on
+  the class evaluation, so by the rule fixed in #100 the choice is the owner's, between more
+  seeds and the fallback (target altitudes of 80, 85 and 90 km), or another arm the owner
+  names, such as oversampling the ≥ 105 km class in training. Before any of them, an open
+  question: the `verlet`-trained audit seed reaches the class where the `kepler` seeds mostly
+  don't, and `verlet` twins of seeds 2, 6 and 7 would test whether the training coast matters
+  for this arm. The clock in the observation (#91) stays parked. Arms train with `--coast
+  kepler`, each cross-checked with Verlet, one audit seed per arm also trained with Verlet, and
+  a full Verlet re-run if they disagree (the owner, 2026-12-14; C5, Open). Then a pilot that
+  turns, flying the helmsman's orders (Gate 0p, #63).
 
 ## Index: one line per link
 ### C1 index
@@ -222,6 +231,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [9](findings/C5.md#c5-9) | scored, 3/5 held | Option (b): link 8's setup on seeds 6–8, trained on each coast. Over 8 seeds, the exact coast gives 38/64 on target and 53/64 stable, Verlet 42/64 and 55/64: −0.50 and −0.25 per seed, within 1 SE, so reseeding. Link 8 stands as the control on seeds 1–8 (on-target sd 2.05). P2 and P3 (stable ≥ 20/24) refuted on both coasts, mostly seed 8 (stable 4 and 3 of 8). 1 of 24 outcomes differs under Verlet. Seeds 6–8 don't bear on Gate 0a. |
 | [10](findings/C5.md#c5-10) | scored, 5/8 held | σ annealed from 0.05 to 0.01, trained on the exact coast, 8 seeds: 52/64 on target (6–7 per seed) and 62/64 stable, against link 9's 38/64 and 53/64; 2 decays against 11. By the rule fixed before the runs, Δ = +14 is inconclusive (T = 16.4); the rule sat near the ceiling, since start 424249 is never on target. Gate 0a's bar is met on seeds 1–3 (7, 6, 7 of 8) under both coasts, all 8 seeds ≥ 6/8; learned helmsman over the exact executor, no pilot. The Verlet cross-check agrees in 64/64. Tagging is the integrator's call. |
 | [11](findings/C5.md#c5-11) | scored, 6/9 held (one without weight) | A diagnosis of start 424249, no training. It starts at a 118.4 × 64.6 km decaying orbit; the scripted helmsman flies it on target in 2 burns (44.4 m/s). Link 10's policies (seeds 1–3, σ 0) never order a retrograde burn, on any start: about 1,000 orders each on 200 training starts all point 1–80° from prograde, radially out (seeds 1–3; the reviewing session's rollout finds no retrograde order in all 8 seeds, but seeds 4, 5, 7 and 8 order radially in, down to −41°). The starts needing one large retrograde burn (apoapsis ≥ 105 km, 4.2 % of training draws) are on target 0/64. Forcing the retrograde burn first, all three finish on target. The reward pays more for trying it than for stopping except at σ 0.05 from a 71 km periapsis, and the belt (w ≤ 5 km) doesn't lift that case. |
+| [12](findings/C5.md#c5-12) | scored, 8/12 held | The burn direction as a 2-vector (`--direction-encoding vector`), link 10's arm otherwise, trained on the exact coast, 8 seeds: Gate 0a 51/64 on target against 52/64, not meaningful; seed 8 drops to 3/8, settling at 80 km. On 64 fixed starts needing a retrograde burn (apoapsis ≥ 105 km): 98/512 against 0/512, from seeds 1, 5 and 8 only (55, 10, 33), inconclusive. 424249 is on target in seeds 1, 5 and 8, the first time. 5 of 8 seeds order retrograde, 3 never do. By the fixed rule the choice is the owner's. The tripwire as written (Gate 0a) is quiet, but the `verlet`-trained audit seed 4 puts all 64 class starts on target against its `kepler` twin's 0: seed spread or training coast, open, one pair. Gate 0a's bar is met on seeds 1–3 (8, 7, 6) under both coasts. |
 
 ## Lessons
 | lesson | from | one line |
