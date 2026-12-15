@@ -167,7 +167,8 @@ L5–L8; the other lessons sit in the chains they came from.
 - **Next:** for the owner (C5, Open, after links 10 and 12): whether to tag `gate-0a` at
   `e85b7d4`. The direction arm is scored (link 12): not meaningful on Gate 0a, inconclusive on
   the class evaluation, so by the rule fixed in #100 the choice is the owner's, between more
-  seeds and the fallback (target altitudes of 80, 85 and 90 km). Before either, an open
+  seeds and the fallback (target altitudes of 80, 85 and 90 km), or another arm the owner
+  names, such as oversampling the ≥ 105 km class in training. Before any of them, an open
   question: the `verlet`-trained audit seed reaches the class where the `kepler` seeds mostly
   don't, and `verlet` twins of seeds 2, 6 and 7 would test whether the training coast matters
   for this arm. The clock in the observation (#91) stays parked. Arms train with `--coast
