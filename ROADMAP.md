@@ -76,15 +76,16 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     (`dv_spent_mps`, #42): the first report undercounted staging (C2, link 6).
     So the gate can be flown in this simulator, as CLAUDE.md's Verification rule asks. (Chain
     C2, links 5–7)
-  - **How far off it is:** far. The best is 2 of 24 on target on this evaluation, where the bar
-    needs 6 of 8 on each seed.
-    - **From the hardest-start curriculum:** no orbit inside the band yet. That covers the
-      nine runs before C1 link 9 and link 9's six (0 of 48). Taper seed 2 flew 8/8 stable
-      orbits at 119–200 km periapsis. That passes `stable_orbit` but not this gate, which is
-      right.
-    - **Trained from the grazing start (C1 link 10):** reward k scale 10 flies 2 of its 24
-      episodes on target here, one each from seeds 1 and 3. It is on target from its own training
-      start in 1 of 3 seeds.
+  - **Met: tagged `gate-0a` at `e85b7d4`** (the owner, 2026-12-16; C5 link 10, 2026-12-14).
+    - **The bar:** seeds 1–3 have 7, 6 and 7 of 8 on target, under `kepler` and with the same
+      weights flown on Verlet, the gate's own evaluation. All 8 seeds have ≥ 6/8 (7, 6, 7, 6,
+      7, 7, 6, 6): 52/64 on target, 62/64 stable.
+    - **The layers:** a learned helmsman (PPO, the Δv-to-target reward, the squared Δv scale, 10
+      decisions, σ annealed from 0.05 to 0.01, trained on the exact `kepler` coast) over the
+      exact executor, which flies its orders without turning. No pilot: that is Gate 0p.
+    - **The Δv** (`dv_spent_mps`), min / median / max per episode: seed 1 5.8 / 141.1 / 508.3,
+      seed 2 13.9 / 116.9 / 512.8 and seed 3 17.9 / 133.3 / 564.8 m/s. The scripted helmsman
+      over the same executor uses 23.9–410.6, median 74.2 (C5 link 1).
 - **Gate 0p, the pilot:** a pilot that turns flies Gate 0a's orders (the owner, 2026-12-12;
   #59).
   - **What changes from Gate 0a:** the exact executor is replaced by a pilot. It turns at the
@@ -429,7 +430,7 @@ its review; they stand from the date the owner merged them.
 
 | gate | estimate, active days | counted from | cumulative from 2026-12-14, serial path | confidence | what decides it | scored |
 |---|---|---|---|---|---|---|
-| Gate 0a | 2–5 | 2026-12-14 | 2–5 | moderate | Seeds 1–3 need +3, +1, +0 episodes on target (C5 link 5): 2–4 more arms. The seed-to-seed spread (±4 of 40) is as large as the gains. | |
+| Gate 0a | 2–5 | 2026-12-14 | 2–5 | moderate | Seeds 1–3 need +3, +1, +0 episodes on target (C5 link 5): 2–4 more arms. The seed-to-seed spread (±4 of 40) is as large as the gains. | 3 (2026-12-14 to 2026-12-16, by the command above): **held**. Met on the first day (C5 link 10, `e85b7d4`), tagged on the third. |
 | Gate 0p | 3–7 | Gate 0a's tag | 5–12 | moderate | A scripted pilot that turns is engineering. The risk: the helmsman relies on the exact executor and needs retraining. | |
 | Gate 0b | 5–15 | Gate 0p's tag | 10–27 | low | The atmosphere and the long horizon broke C1. The layered agent is untested on the ascent. | |
 | Gate 1 | 5–15 | its first `stage-1/` merge | parallel | low | KSP runs in real time on the owner's machine, so this stage costs the owner's hands-on time more than agent time. | |
@@ -459,7 +460,7 @@ slack is added.
 - **If two gates in a row score outside their range in the same direction,** re-estimate every
   gate not yet met, using the measured ratio.
 
-**Slope** (actual / midpoint, per scored gate): none scored yet.
+**Slope** (actual / midpoint, per scored gate): Gate 0a 3 / 3.5 = 0.86.
 
 **In calendar terms**, two conversions:
 - **At the measured pace,** 7 active days in 7 calendar days (2026-12-08 to 2026-12-14), the
@@ -481,6 +482,8 @@ slack is added.
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-16: Gate 0a met: the owner tagged `gate-0a` at `e85b7d4` (C5 link 10). Its estimate is
+  scored: 3 active days against 2–5, held; slope 0.86 (#117).
 - 2026-12-14: Side stage D (KSPDG) added, at the owner's suggestion: an outside validator in
   real KSP, with a scripted agent first (D1), and a learned layer only where it beats it (D2).
 - 2026-12-12: Gate 0p compares total Δv spent per episode (`dv_spent_mps`) from the same
