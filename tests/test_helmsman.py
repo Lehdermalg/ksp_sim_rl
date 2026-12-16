@@ -933,6 +933,126 @@ class TestIntents(unittest.TestCase):
             self.assertEqual(next(csv.reader(open(os.path.join(run_dir, "metrics.csv")))), th.METRIC_FIELDS)
 
 
+class TestShaping(unittest.TestCase):
+    """#111: potential-based shaping. Each decision earns discount * phi(after) - phi(before),
+    phi the state's score (`reward`), phi(after) the terminal reward at the end. Off ("none"),
+    the rewards are exactly as before."""
+
+    OPTS = dict(reward="dv", dv_encoding="squared", decisions_max=10, coast="kepler", direction_encoding="vector",
+                intents=True)
+
+    def ep(self, seed, **kw):
+        from ksp_sim.rl.train_helmsman import new_episode
+        return new_episode("hardest", seed, **{**self.OPTS, **kw})
+
+    def stop(self):
+        return encode(Burn(0.0, 0.0, 0.0, done=True, intent="done"), "squared", direction_encoding="vector",
+                      intents=True)
+
+    def flights(self):
+        """Gate 0a's starts under the scripted helmsman, and 16 random policies (crashes, the clock
+        and the cap among them), as action lists per seed."""
+        rng = np.random.default_rng(7)
+        for seed in range(424242, 424250):
+            yield seed, None
+        for k in range(16):
+            yield 424242 + k % 8, rng.uniform(0.0, 1.0, (10, 10))
+
+    def fly(self, seed, actions, **kw):
+        ep = self.ep(seed, **kw)
+        phi0, rewards, i = ep.reward(), [], 0
+        while not ep.done:
+            rewards.append(ep.step(scripted_order(ep) if actions is None else actions[i]))
+            i += 1
+        return ep, phi0, rewards
+
+    def test_off_is_the_terminal_reward_alone(self):
+        for seed, actions in self.flights():
+            ep, _, rewards = self.fly(seed, actions)
+            self.assertEqual(rewards[:-1], [0.0] * (len(rewards) - 1))
+            self.assertEqual(rewards[-1], ep.terminal_reward)
+
+    def test_the_discounted_sum_telescopes(self):
+        """sum gamma**i r_i = gamma**n R - phi(start) = gamma * (the unshaped discounted return) - phi(start)."""
+        ends = set()
+        for seed, actions in self.flights():
+            ep, phi0, rewards = self.fly(seed, actions, shaping="potential", discount=0.99)
+            off, _, plain = self.fly(seed, actions)
+            self.assertEqual((ep.outcome, ep.ended_by, ep.burns), (off.outcome, off.ended_by, off.burns))  # same flight
+            n = len(rewards)
+            got = sum(0.99 ** i * r for i, r in enumerate(rewards))
+            self.assertAlmostEqual(got, 0.99 ** n * ep.terminal_reward - phi0, places=12)
+            unshaped = sum(0.99 ** i * r for i, r in enumerate(plain))
+            self.assertAlmostEqual(got, 0.99 * unshaped - phi0, places=12)
+            ends.add(ep.ended_by)
+        self.assertTrue({"done", "crash"} <= ends, ends)
+
+    def test_at_discount_1_the_plain_sum_is_the_terminal_reward_less_the_start(self):
+        for seed, actions in self.flights():
+            ep, phi0, rewards = self.fly(seed, actions, shaping="potential", discount=1.0)
+            self.assertAlmostEqual(sum(rewards), ep.terminal_reward - phi0, places=12)
+
+    def test_a_burn_earns_its_change_in_score(self):
+        """The scripted helmsman's first order from 424242 earns 0.99 * phi(after) - phi(before), phi read
+        after the burn: what a stop right after it would have been scored before any coast."""
+        ep = self.ep(424242, shaping="potential")
+        phi0 = ep.reward()
+        r = ep.step(scripted_order(ep))
+        self.assertFalse(ep.done)
+        self.assertAlmostEqual(r, 0.99 * ep.reward() - phi0, places=12)
+        self.assertGreater(r, 0.0)
+
+    def test_done_earns_gamma_minus_one_phi_on_a_stable_orbit(self):
+        """No terminal coast on a stable orbit: the stop earns (0.99 - 1) phi, about -0.01 phi."""
+        ep = self.ep(424242, shaping="potential")
+        while True:
+            order = scripted_order(ep)
+            if decode(order, "squared", direction_encoding="vector", intents=True).done:
+                break
+            ep.step(order)
+        self.assertEqual(ep.outcome, "on_target")
+        phi = ep.reward()
+        r = ep.step(self.stop())
+        self.assertEqual(ep.terminal_reward, phi)
+        self.assertAlmostEqual(r, (0.99 - 1.0) * phi, places=12)
+
+    def test_done_on_a_decaying_orbit_carries_the_coast(self):
+        """424249 starts decaying (118 x 65 km): a stop coasts it to 4000 s, and the reward is
+        0.99 * (the reward after the coast) - phi(start)."""
+        ep = self.ep(424249, shaping="potential")
+        phi0 = ep.reward()
+        self.assertEqual(ep.outcome, "decaying")
+        r = ep.step(self.stop())
+        self.assertNotEqual(ep.terminal_reward, phi0)
+        self.assertAlmostEqual(r, 0.99 * ep.terminal_reward - phi0, places=12)
+
+    def test_unknown_shaping_and_discount_are_refused(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig
+        with self.assertRaises(ValueError):
+            self.ep(424242, shaping="lagrangian")
+        with self.assertRaises(ValueError):
+            self.ep(424242, shaping="potential", discount=0.0)
+        with self.assertRaises(ValueError):
+            HelmsmanConfig(shaping="lagrangian")
+        self.assertEqual(HelmsmanConfig().shaping, "none")
+
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+    def test_training_logs_the_unshaped_reward_only_when_on(self):
+        import csv, os
+        from ksp_sim.rl import train_helmsman as th
+        base = ["--epochs", "1", "--episodes-per-epoch", "4", "--seed", "1", "--reward", "dv", "--dv-encoding",
+                "squared", "--decisions-max", "10", "--coast", "kepler", "--direction-encoding", "vector",
+                "--intents"]
+        with tempfile.TemporaryDirectory() as off, tempfile.TemporaryDirectory() as on:
+            th.main(["--run-dir", off] + base)
+            th.main(["--run-dir", on] + base + ["--shaping", "potential"])
+            head_off = next(csv.reader(open(os.path.join(off, "metrics.csv"))))
+            row_on = next(csv.DictReader(open(os.path.join(on, "metrics.csv"))))
+            self.assertNotIn("mean_terminal_reward", head_off)
+            self.assertLessEqual(-1.0, float(row_on["mean_terminal_reward"]))
+            self.assertLessEqual(float(row_on["mean_terminal_reward"]), 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
 

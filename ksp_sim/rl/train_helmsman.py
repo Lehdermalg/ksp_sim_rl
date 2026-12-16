@@ -28,7 +28,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (COASTS, DECISIONS_MAX, DIRECTION_ENCODINGS, DV_ENCODINGS, INTENT_DIM, REWARDS, HelmsmanEpisode,
+from ksp_sim.helmsman import (COASTS, DECISIONS_MAX, DIRECTION_ENCODINGS, DV_ENCODINGS, INTENT_DIM, REWARDS, SHAPINGS, HelmsmanEpisode,
                               _check_direction, action_dim, obs_dim, dv_to_target_mps)
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
@@ -64,6 +64,7 @@ class HelmsmanConfig:
     direction_encoding: str = "angle"  # "vector": the burn's direction as a 2-vector, u2 and u3 (#99)
     oversample_class: float = 0.0  # share of each epoch's starts that need lowering (#102); 0: off
     intents: bool = False          # each decision first picks a named intent (#107); needs "vector"
+    shaping: str = "none"          # "potential": each decision earns the change in the state's score (#111)
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -84,6 +85,8 @@ class HelmsmanConfig:
 
     def __post_init__(self):
         _check_direction(self.direction_encoding, self.done_output, self.intents)
+        if self.shaping not in SHAPINGS:
+            raise ValueError(f"shaping must be one of {SHAPINGS}, not {self.shaping!r}")
         if not 0.0 <= self.oversample_class < 1.0:
             raise ValueError(f"oversample_class is a share in [0, 1), not {self.oversample_class!r}")
         if self.oversample_class > 0.0:
@@ -161,13 +164,15 @@ def start_kwargs(start: str) -> dict:
 def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear",
                 decisions_max: int = DECISIONS_MAX, done_output: bool = False,
                 coast: str = "verlet", observe_clock: bool = False,
-                direction_encoding: str = "angle", intents: bool = False) -> HelmsmanEpisode:
+                direction_encoding: str = "angle", intents: bool = False, shaping: str = "none",
+                discount: float = 0.99) -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
     return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding,
                                             decisions_max=decisions_max, done_output=done_output,
                                             coast=coast, observe_clock=observe_clock,
-                                            direction_encoding=direction_encoding, intents=intents)
+                                            direction_encoding=direction_encoding, intents=intents,
+                                            shaping=shaping, discount=discount)
 
 
 def policy_forward(model, obs):
@@ -180,7 +185,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     the update must use the same value, or its log-probabilities are not the collected ones."""
     sigma = sigma_at(config, epoch)
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
-    returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
+    returns, decisions, dvs, outcomes, ended_by, terminals = [], [], [], [], [], []
     intents, intents_lowering = Counter(), Counter()
     ties = 0  # decisions whose top choice score is shared: only where the sample's clip put two at one edge
     for seed in epoch_seeds(config, epoch):
@@ -188,7 +193,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
                          dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
                          done_output=config.done_output, coast=config.coast,
                          observe_clock=config.observe_clock, direction_encoding=config.direction_encoding,
-                         intents=config.intents)
+                         intents=config.intents, shaping=config.shaping,
+                         discount=config.discount_factor)  # F's gamma is the learner's own (Ng et al.)
         R = ep.planet.radius_m
         lowering = needs_lowering((ep.ship.r_apoapsis - R) / 1e3, (ep.ship.r_periapsis - R) / 1e3)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
@@ -211,6 +217,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         adv_b.append(adv.astype(np.float32))
         ret_b.append(vtar.astype(np.float32))
         returns.append(float(sum(rew_l)))
+        terminals.append(float(ep.terminal_reward))
         decisions.append(ep.decisions)
         dvs.append(float(ep.ship.dv_spent_mps))
         outcomes.append(ep.outcome)
@@ -238,6 +245,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         stats["intents"] = dict(sorted(intents.items()))  # and on the starts that need lowering
         stats["intents_lowering"] = dict(sorted(intents_lowering.items()))
         stats["intent_ties"] = ties
+    if config.shaping != "none":  # the unshaped return, on the control's scale (#111)
+        stats["mean_terminal_reward"] = float(np.mean(terminals))
     return batch, stats
 
 
@@ -262,7 +271,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
             "numpy": np.__version__}
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
-    fields = METRIC_FIELDS + (["intents", "intents_lowering", "intent_ties"] if config.intents else [])  # off: as before
+    fields = (METRIC_FIELDS + (["intents", "intents_lowering", "intent_ties"] if config.intents else [])
+              + (["mean_terminal_reward"] if config.shaping != "none" else []))  # off: as before
     with open(metrics_path, "w", newline="") as f:
         csv.writer(f).writerow(fields)
 
@@ -298,6 +308,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             row["intents"] = json.dumps(stats["intents"])
             row["intents_lowering"] = json.dumps(stats["intents_lowering"])
             row["intent_ties"] = stats["intent_ties"]
+        if config.shaping != "none":
+            row["mean_terminal_reward"] = stats["mean_terminal_reward"]
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in fields])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
@@ -428,6 +440,9 @@ def main(argv=None) -> int:
     p.add_argument("--oversample-class", type=float,
                    help="share of each epoch's starts drawn from those that need lowering: apoapsis > 80 km "
                         "and semi-major axis >= 70 km altitude (#102; default 0, off)")
+    p.add_argument("--shaping", choices=SHAPINGS,
+                   help="none (default: the terminal reward alone) or potential: each decision earns "
+                        "discount * score(after) - score(before) (#111)")
     p.add_argument("--intents", action="store_true", default=None,
                    help="each decision first picks a named intent: lower/raise apoapsis/periapsis, or a free "
                         "burn (the vector action); needs --direction-encoding vector (#107)")

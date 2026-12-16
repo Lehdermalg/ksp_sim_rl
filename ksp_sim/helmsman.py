@@ -135,6 +135,15 @@ DV_COST_PER_MPS = 0.2 / 1000.0
 # the narrow one separates Gate 0a's band from a near miss (a 20 km apoapsis miss needs ~17 m/s),
 # the wide one still slopes from the far starts of the hardest set (100-500 m/s away).
 REWARDS = ("k10", "dv")
+# When the reward is paid (#111, after C5 link 16). "none": 0 for every decision and the terminal
+# reward for the last (links 1-16). "potential": potential-based shaping (Ng, Harada and Russell
+# 1999). Each decision earns discount * phi(after) - phi(before), phi the state's score as
+# `reward` computes it, read after the decision is flown; at the last decision phi(after) is
+# the terminal reward, `finish`'s coast included. The discounted sum telescopes to
+# discount**n * terminal - phi(start) = discount * (the unshaped discounted return) - phi(start):
+# phi(start) depends on the start alone, so the optimum is unchanged and only the credit moves.
+# "Done" earns (discount - 1) * phi, apart from what the terminal coast changes.
+SHAPINGS = ("none", "potential")
 
 # How u1 maps to delta-v above the dead zone (C5 link 3, #75 review). "linear" spreads 0-1000 m/s
 # evenly, so a 10-20 m/s finishing burn is a sliver of u1 next to "done" (about a fifth of
@@ -318,13 +327,18 @@ class HelmsmanEpisode:
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
                  done_output: bool = False, coast: str = "verlet", observe_clock: bool = False,
-                 direction_encoding: str = "angle", intents: bool = False):
+                 direction_encoding: str = "angle", intents: bool = False, shaping: str = "none",
+                 discount: float = 0.99):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
             raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
         if coast not in COASTS:
             raise ValueError(f"coast must be one of {COASTS}, not {coast!r}")
+        if shaping not in SHAPINGS:
+            raise ValueError(f"shaping must be one of {SHAPINGS}, not {shaping!r}")
+        if not 0.0 < discount <= 1.0:
+            raise ValueError(f"discount must be in (0, 1], not {discount!r}")
         _check_direction(direction_encoding, done_output, intents)
         if int(decisions_max) != decisions_max or decisions_max < 1:
             raise ValueError(f"decisions_max must be a whole number >= 1, not {decisions_max!r}")
@@ -339,6 +353,9 @@ class HelmsmanEpisode:
         self.direction_encoding = direction_encoding
         self.intents = bool(intents)
         self.intent_log = []  # with intents: each decision's choice, "done" included
+        self.shaping, self.discount = shaping, float(discount)
+        self._phi = None  # with "potential" shaping: the score of the state before the next decision
+        self.terminal_reward = None  # the unshaped terminal reward, once the episode is done
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
@@ -502,10 +519,13 @@ class HelmsmanEpisode:
 
     # --------------------------------------------------------------------- step
     def step(self, action) -> float:
-        """Carry out one decision. Returns the reward: 0 until the episode is done, then the
-        terminal reward."""
+        """Carry out one decision. Returns the reward: without shaping, 0 until the episode is
+        done, then the terminal reward; with "potential" shaping, the change in the state's score
+        (SHAPINGS)."""
         if self.done:
             raise RuntimeError("episode is done")
+        if self.shaping == "potential" and self._phi is None:
+            self._phi = self.reward()  # phi(start): nothing has moved yet
         order = decode(action, self.dv_encoding, self.done_output, self.direction_encoding, self.intents)
         self.decisions += 1
         if self.intents:
@@ -525,14 +545,24 @@ class HelmsmanEpisode:
                 or self.t >= self.episode_s:
             self.ended_by = ("done" if order.done else "crash" if self.ship.crashed
                              else "cap" if self.decisions >= self.decisions_max else "clock")
-            return self.finish()
-        return 0.0
+            return self._pay(self.finish())
+        return self._pay(None)
+
+    def _pay(self, terminal):
+        """The decision's reward, given the terminal reward if the episode just ended (else None)."""
+        if self.shaping == "none":
+            return 0.0 if terminal is None else terminal
+        after = self.reward() if terminal is None else terminal
+        paid = self.discount * after - self._phi
+        self._phi = after
+        return paid
 
     def finish(self) -> float:
         self.done = True
         if not self.ship.crashed and not is_stable_orbit(self.ship, self.planet):
             self.coast_until(self.episode_s)
-        return self.reward()
+        self.terminal_reward = self.reward()
+        return self.terminal_reward
 
     # ------------------------------------------------------------------- scoring
     @property
