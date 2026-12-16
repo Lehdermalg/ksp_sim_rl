@@ -75,6 +75,9 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-15 | the direction arm on **`verlet` for all 8 seeds**, against the same 8 on `kepler` | [C5 · 14](findings/C5.md#c5-14) | `a88e844` (seed 4 `60dc7aa`) | 8 | 59/64 | 58/64 (7, 8, 6, 8, 7, 7, 7, 8) | 8/9 |
 | 2026-12-15 | the direction arm, `kepler`, with **a quarter of each epoch's starts drawn from those that need lowering** (`--oversample-class 0.25`, #104); 424249 on target in 2 seeds | [C5 · 15](findings/C5.md#c5-15) | `fb67524` | 8 | 63/64 | 53/64 (7, 6, 6, 8, 6, 6, 6, 8) | 5/10 |
 | 2026-12-16 | link 12's arm with **named intents and "done" as a sixth choice** (`--intents`, #107; trained on #108's branch); 424249 on target in no seed | [C5 · 16](findings/C5.md#c5-16) | `8d9226a` | 8 | 32/64 | 16/64 (0, 2, 1, 3, 3, 2, 2, 3) | 5/17 |
+| 2026-12-16 | link 16's arm with **a logarithmic Δv scale** (`--dv-encoding log`, #110; trained on #112's branch); 424249 on target in 2 seeds | [C5 · 17](findings/C5.md#c5-17) | `489fadd` | 8 | 55/64 | 43/64 (2, 6, 5, 6, 6, 5, 6, 7) | 10/11 |
+| 2026-12-16 | link 16's arm with **potential-based shaping** (`--shaping potential`, #111; trained on #113's branch); 424249 on target in no seed | [C5 · 18](findings/C5.md#c5-18) | `e72fcc1` | 8 | 31/64 | 13/64 (1, 2, 1, 2, 3, 1, 1, 2) | 6/12 |
+| 2026-12-16 | link 17's arm with **potential-based shaping as well** (`--dv-encoding log --shaping potential`, #114; trained on #116's branch); 424249 on target in 3 seeds | [C5 · 19](findings/C5.md#c5-19) | `6474725` | 8 | 56/64 | 33/64 (1, 8, 4, 6, 5, 2, 5, 2) | 11/15 |
 
 The commit is the one the arm trained on, as its link states.
 
@@ -178,16 +181,27 @@ L5–L8; the other lessons sit in the chains they came from.
   policies stop off target; flown on by the scripted helmsman, every one of those 761 stops
   reaches the target and pays at least 0.13 more, so the stop is learned, not paid for. `dv`
   doesn't separate the band's edge (0.03 across 80 → 81 km), and at σ 0.05 a small finishing
-  burn is no better a bet than stopping at a stable near miss (link 16).
+  burn is no better a bet than stopping at a stable near miss (link 16). A logarithmic Δv scale, which makes
+  small burns precise, works against that arm: Gate 0a 43 against 16 of 64, early stops 15
+  against 45, and "done" never takes over in training. Needs lowering reaches 319 of 768 in 4
+  seeds of 8; Gate 0a stays below link 15's 53 (link 17). Potential-based shaping, which credits each
+  decision at once and leaves the optimum unchanged, has no effect against link 16's arm: Gate 0a
+  13 against 16, early stops 50 against 45, and "done" takes over in training as before. With
+  link 17, that fits the stop being the bet, not slow credit, on one arm each (link 18). The
+  two together give Gate 0a 33 against the log scale's 43, inconclusive; no departure from
+  additivity is detected (early stops and needs lowering additive, Gate 0a inconclusive and
+  leaning sub-additive), on one seed set, with one seed that never learned to fly (link 19).
 - **Best,** by the pooled count: the direction arm with oversampling, trained on the exact
   coast: 53/64 on target and 63/64 stable on seeds 1–8, 7, 6, 6 on the gate's seeds 1–3 (link
   15), one above link 10's 52/64 and 62/64, not meaningful. The best single policies are
   `helm-over-s4` and `-s8` (link 15) and `helm-dir-verlet-s4` (link 14): Gate 0a 8/8 with
-  424249, the class 64, 61 and 64 of 64, needs lowering 90, 89 and 88 of 96.
-- **Next:** the owner's choice of the next arm. By #108's mapping named intents cost (link 16), so
-  `--intents` stays off by default; whether #108 merges with it off is the owner's. Still standing from
-  link 15: the rule's fallback, target altitudes of 80, 85 and 90 km. The owner's candidates after
-  link 16 are under discussion, not decided (C5, Open). For the owner (C5, Open,
+  424249, the class 64, 61 and 64 of 64, needs lowering 90, 89 and 88 of 96. Link 17's log
+  scale "works" against link 16's arm, not on the gate: 43/64.
+- **Next:** the shaping arm (#113, against link 16's arm) has no effect (link 18), and the
+  combined arm (#116) is inconclusive against link 17's, with no departure from additivity
+  detected (link 19). Which arm comes next, and what to make of the log scale (link 17: it
+  works), are the owner's (C5, Open, after link 19). `--intents` stays off by default (link 16). The rule's fallback from link 15, target altitudes of
+  80, 85 and 90 km, still stands. For the owner (C5, Open,
   after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
   observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
@@ -254,6 +268,9 @@ L5–L8; the other lessons sit in the chains they came from.
 | [14](findings/C5.md#c5-14) | scored, 5/5 and 3/4 held | The direction arm trained on `verlet` for all 8 seeds, against the same 8 on `kepler`: needs lowering 246 against 172 of 768, not meaningful by #100's rule; the class 120 against 98, not meaningful; Gate 0a 58 against 51, inconclusive. Of the `kepler` seeds that reached the class, 1 of 3 still does on `verlet` (seed 1 falls from 55 to 0). Both rules read `kepler`, so the oversampling arm stays there. Whether a run learns the class follows the training path, not the seed or the coast. |
 | [15](findings/C5.md#c5-15) | scored, 5/10 held | The direction arm on `kepler` with a quarter of each epoch's starts drawn from those that need lowering (`--oversample-class 0.25`), 8 seeds: needs lowering 182 against 172 of 768, Gate 0a 53 against 51 of 64, the class 125 against 98 of 512, all not meaningful by #100's rule, so #104's mapping reads the fallback (80/85/90 km); which arm is next is the owner's. Seeds 4 and 8 solve the region (90 and 89 of 96, the class 64 and 61, Gate 0a 8/8 with 424249, alike on `verlet`); the other six order no retrograde burn there. The tripwire is quiet (1 of 1,344 outcomes differs). |
 | [16](findings/C5.md#c5-16) | scored, 5/17 held | Named intents with "done" as a sixth choice (`--intents`, #108's branch at `8d9226a`), link 12's arm otherwise, `kepler`, 8 seeds: Gate 0a 16 against 51 of 64, meaningfully negative, so by the rule it costs; needs lowering 45 against 172 of 768, inconclusive, 1 seed of 8 at ≥ 32/96. The choice collapsed to raising the periapsis and "done" by about epoch 30; 61 of 64 Gate 0a episodes end on "done", 45 off target. From all 761 off-target stops (Gate 0a and needs lowering, seeds 1–8), the scripted helmsman flying on reaches the target and gains ≥ 0.13: the stop is learned, not paid for. The tripwire is quiet. |
+| [17](findings/C5.md#c5-17) | scored, 10/11 held | Link 16's arm with a logarithmic Δv scale (`--dv-encoding log`, #112's branch at `489fadd`), `kepler`, 8 seeds: Gate 0a 43 against 16 of 64 and early stops 15 against 45, both meaningful, so by the rule it works; needs lowering 319 against 45 of 768, inconclusive, 4 seeds of 8 at ≥ 32/96 (the most of any arm, in context). "Done" stayed at 4–9 % of training decisions at epochs 25–34 (link 16: 43–50 %); early training crashed more (34–55 of 64 at epoch 15). Gate 0a stays below link 15's 53, so Best is unchanged. The tripwire is quiet. |
+| [18](findings/C5.md#c5-18) | scored, 6/12 held | Link 16's arm with potential-based shaping (`--shaping potential`, #113's branch at `e72fcc1`), `kepler`, 8 seeds: Gate 0a 13 against 16 of 64 and early stops 50 against 45, both not meaningful, so by the rule no effect; needs lowering 22 against 45 of 768, not meaningful, 1 seed of 8 reaching the region. "Done" still took 41–49 % of training decisions at epochs 25–34 (link 16: 43–50 %). With link 17, the data fit link 16's reading that the early stop is the bet, not slow credit (one arm each, not a proof). The tripwire is quiet. |
+| [19](findings/C5.md#c5-19) | scored, 11/15 held | Link 17's arm with potential-based shaping as well (`--dv-encoding log --shaping potential`, #116's branch at `6474725`), `kepler`, 8 seeds: Gate 0a 33 against 43 of 64, inconclusive; early stops 24 against 15 and needs lowering 230 against 319 of 768, not meaningful, so by #116's rule inconclusive against L. The owner's interaction I_i = (C_i − L_i) − (S_i − int_i) detects no departure from additivity: early stops and needs lowering additive, Gate 0a inconclusive (mean −0.875, SE 0.67), on one seed set. Seed 6 never learned to fly (26–47 of 64 training crashes at epochs 100–299) and stays in the score. The tripwire is quiet. |
 
 ## Lessons
 | lesson | from | one line |
