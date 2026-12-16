@@ -36,7 +36,7 @@ import sys
 import numpy as np
 
 import ksp_sim
-from ksp_sim.helmsman import action_dim, decode, obs_dim
+from ksp_sim.helmsman import INTENTS, action_dim, decode, obs_dim
 from ksp_sim.rl.train_helmsman import EVAL_SEED, needs_lowering, new_episode, policy_forward, start_apsides_km
 
 # L5: the package must come from this tree, not from an installed copy
@@ -113,7 +113,7 @@ def flown_options(cfg):
         raise KeyError(f"config.json lacks {missing}: the options the policy trained with are unknown")
     return dict(reward=cfg["reward"], dv_encoding=cfg["dv_encoding"], decisions_max=cfg["decisions_max"],
                 done_output=cfg.get("done_output", False), observe_clock=cfg.get("observe_clock", False),
-                direction_encoding=cfg.get("direction_encoding", "angle"))
+                direction_encoding=cfg.get("direction_encoding", "angle"), intents=cfg.get("intents", False))
 
 
 def fly(policy, seed, coast, opts):
@@ -122,8 +122,10 @@ def fly(policy, seed, coast, opts):
     orders = []
     while not ep.done:
         u = np.clip(policy(ep.observe()), 0.0, 1.0)
-        b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding)
+        b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding, ep.intents)
         order = {"dv_mps": round(float(b.dv_mps), 3), "angle_deg": round(math.degrees(b.angle_rad), 2)}
+        if ep.intents:  # which intent the order named (#107)
+            order["intent"] = b.intent
         if ep.direction_encoding == "vector":  # how far from the centre: a short vector's angle is fragile
             order["vector_length"] = round(math.hypot(u[2] - 0.5, u[3] - 0.5), 4)
         orders.append(order)
@@ -148,6 +150,9 @@ def census(order_lists):
     if lengths:
         out["vector_length_median"] = round(float(np.median(lengths)), 4)
         out["vector_length_lt_0_05"] = sum(x < 0.05 for x in lengths)
+    named = [o["intent"] for o in os_ if "intent" in o]
+    if named:  # orders of 1 m/s or more, by intent (#107)
+        out["intents"] = {k: named.count(k) for k in INTENTS}
     return out
 
 
@@ -202,7 +207,8 @@ def load_policy(run_dir):
     m = rl_model.build_model(obs_dim=obs_dim(cfg.get("observe_clock", False)), hidden=cfg["hidden"],
                              layers=cfg["layers"],
                              action_dim=action_dim(cfg.get("done_output", False),
-                                                   cfg.get("direction_encoding", "angle")))
+                                                   cfg.get("direction_encoding", "angle"),
+                                                   cfg.get("intents", False)))
     m.load_weights(os.path.join(run_dir, "latest.weights.h5"))
     return (lambda obs: policy_forward(m, obs)[0]), cfg
 

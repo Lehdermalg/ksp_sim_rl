@@ -54,6 +54,30 @@ is also u3.
 The orbit is judged at `EPISODE_S` (4000 s, as Gate 0a's evaluation): after the last decision
 the vehicle coasts there unless its orbit is already stable, which in vacuum it keeps.
 
+With `intents` (C5, the named-intents arm, #107) a decision first names what it is for, and is
+nine numbers: the vector action's four, then five scores, one per intent in `INTENTS`. The
+highest score picks the intent (the first on a tie):
+
+    free             the vector action as it stands: u0 where, u1 how much, (u2, u3) which way.
+    raise_apoapsis   prograde at the periapsis: true anomaly 0, along the velocity.
+    lower_apoapsis   retrograde at the periapsis: true anomaly 0, against the velocity.
+    raise_periapsis  prograde at the apoapsis: true anomaly pi, along the velocity.
+    lower_periapsis  retrograde at the apoapsis: true anomaly pi, against the velocity.
+
+u1 is the delta-v of every intent, and u1 <= DV_DEADZONE is "done" whatever the intent. A named
+intent ignores u0, u2 and u3. Where it burns is the named apsis, reached as any order's point is:
+- within `NOW_TOL_RAD` of it, the burn starts now (as the scripted helmsman's `_now_or`);
+- on an orbit with e < E_MIN (no apsides) or e >= 1 (not bound), it starts now, as any order does;
+- otherwise the vehicle coasts there, drag and all. A coast that meets the ground first ends the
+  episode as a crash, and one that meets the 4000 s window first ends it on the clock, with
+  nothing flown, just as for a free burn ordered at that point.
+
+The free burn keeps every order the vector action can give: an intent narrows nothing the policy
+could do before, it adds four orders it can pick by name. Why (C5 links 14, 15): a run either
+finds the retrograde burn that lowers an apoapsis or never orders retrograde at all; with
+intents "lower" is one of five discrete choices from the first epoch, place and direction
+included. Needs `direction_encoding="vector"`.
+
 With `observe_clock` (C5, the clock arm) the observation has one more number at its end: the
 share of that window still left, (episode_s - t) / episode_s, in [0, 1]. Without it the policy
 cannot tell an order it has time to fly from one the window will cut off (C5 link 5: seed 1's
@@ -80,6 +104,14 @@ EPISODE_S = 4000.0
 OBS_DIM = 11  # without `observe_clock`; with it, OBS_DIM + 1 (see `obs_dim`)
 ACTION_DIM = 3  # without `done_output`; with it, ACTION_DIM + 1 (see `action_dim`)
 DONE_THRESHOLD = 0.5  # u3 above it is "done", with `done_output`
+# The named intents (#107), in the order of their scores u4..u8. Each named one is a burn at an
+# apsis (true anomaly), along or against the velocity (angle from it).
+INTENTS = ("free", "raise_apoapsis", "lower_apoapsis", "raise_periapsis", "lower_periapsis")
+INTENT_DIM = len(INTENTS)
+INTENT_BURNS = {"raise_apoapsis": (0.0, 0.0), "lower_apoapsis": (0.0, math.pi),
+                "raise_periapsis": (math.pi, 0.0), "lower_periapsis": (math.pi, math.pi)}
+NOW_TOL_RAD = 0.02  # a named apsis this close in true anomaly is "here": burn now, not an orbit later
+INTENT_HIGH, INTENT_LOW = 0.9, 0.1  # the scores `encode` writes: picked, not picked
 
 # Terminal reward. A crash is the worst outcome; otherwise the k10 orbital reward, halved
 # unless the orbit is stable (periapsis above the atmosphere), less a cost on delta-v.
@@ -121,11 +153,13 @@ class Burn:
     dv_mps: float
     angle_rad: float
     done: bool = False  # the order ends the episode; without `done_output`, dv 0 is "done"
+    intent: str = "free"  # with `intents`, which one (#107); otherwise always "free"
 
 
-def action_dim(done_output: bool = False, direction_encoding: str = "angle") -> int:
-    _check_direction(direction_encoding, done_output)
-    return ACTION_DIM + (1 if done_output else 0) + (1 if direction_encoding == "vector" else 0)
+def action_dim(done_output: bool = False, direction_encoding: str = "angle", intents: bool = False) -> int:
+    _check_direction(direction_encoding, done_output, intents)
+    return (ACTION_DIM + (1 if done_output else 0) + (1 if direction_encoding == "vector" else 0)
+            + (INTENT_DIM if intents else 0))
 
 
 def obs_dim(observe_clock: bool = False) -> int:
@@ -137,17 +171,29 @@ def _check_encoding(dv_encoding: str) -> None:
         raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
 
 
-def _check_direction(direction_encoding: str, done_output: bool = False) -> None:
+def _check_direction(direction_encoding: str, done_output: bool = False, intents: bool = False) -> None:
     if direction_encoding not in DIRECTION_ENCODINGS:
         raise ValueError(f"direction_encoding must be one of {DIRECTION_ENCODINGS}, not {direction_encoding!r}")
     if direction_encoding == "vector" and done_output:
         raise ValueError("direction_encoding 'vector' uses u3, which done_output also uses: not both")
+    if intents and direction_encoding != "vector":
+        raise ValueError("intents build on the vector action (the free burn): direction_encoding must be 'vector'")
 
 
-def decode(action, dv_encoding: str = "linear", done_output: bool = False, direction_encoding: str = "angle") -> Burn:
+def decode(action, dv_encoding: str = "linear", done_output: bool = False, direction_encoding: str = "angle",
+           intents: bool = False) -> Burn:
     _check_encoding(dv_encoding)
-    _check_direction(direction_encoding, done_output)
+    _check_direction(direction_encoding, done_output, intents)
     u = np.clip(np.asarray(action, dtype=float).reshape(-1), 0.0, 1.0)
+    if intents:
+        n = ACTION_DIM + 1
+        if u.size < n + INTENT_DIM:
+            raise ValueError(f"with intents an action is {n + INTENT_DIM} numbers, not {u.size}")
+        burn = decode(u[:n], dv_encoding, direction_encoding="vector")
+        burn.intent = INTENTS[int(np.argmax(u[n:n + INTENT_DIM]))]
+        if burn.intent != "free":
+            burn.true_anomaly_rad, burn.angle_rad = INTENT_BURNS[burn.intent]
+        return burn
     if direction_encoding == "vector":
         if u.size < ACTION_DIM + 1:
             raise ValueError(f"with direction_encoding 'vector' an action is {ACTION_DIM + 1} numbers, not {u.size}")
@@ -173,11 +219,17 @@ def decode(action, dv_encoding: str = "linear", done_output: bool = False, direc
 
 
 def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False,
-           direction_encoding: str = "angle") -> np.ndarray:
+           direction_encoding: str = "angle", intents: bool = False) -> np.ndarray:
     """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done", and
-    so does `burn.done`."""
+    so does `burn.done`. With `intents`, `burn.intent` scores INTENT_HIGH, the rest INTENT_LOW."""
     _check_encoding(dv_encoding)
-    _check_direction(direction_encoding, done_output)
+    _check_direction(direction_encoding, done_output, intents)
+    if intents:
+        if burn.intent not in INTENTS:
+            raise ValueError(f"intent must be one of {INTENTS}, not {burn.intent!r}")
+        scores = np.full(INTENT_DIM, INTENT_LOW)
+        scores[INTENTS.index(burn.intent)] = INTENT_HIGH
+        return np.append(encode(burn, dv_encoding, direction_encoding="vector"), scores)
     if direction_encoding == "vector":
         u = encode(burn, dv_encoding)
         u[2] = 0.5 + VECTOR_RADIUS * math.cos(burn.angle_rad)
@@ -251,14 +303,14 @@ class HelmsmanEpisode:
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
                  done_output: bool = False, coast: str = "verlet", observe_clock: bool = False,
-                 direction_encoding: str = "angle"):
+                 direction_encoding: str = "angle", intents: bool = False):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
             raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
         if coast not in COASTS:
             raise ValueError(f"coast must be one of {COASTS}, not {coast!r}")
-        _check_direction(direction_encoding, done_output)
+        _check_direction(direction_encoding, done_output, intents)
         if int(decisions_max) != decisions_max or decisions_max < 1:
             raise ValueError(f"decisions_max must be a whole number >= 1, not {decisions_max!r}")
         self.ship, self.planet = ship, planet
@@ -270,6 +322,8 @@ class HelmsmanEpisode:
         self.coast = coast
         self.observe_clock = bool(observe_clock)
         self.direction_encoding = direction_encoding
+        self.intents = bool(intents)
+        self.intent_log = []  # with intents: each decision's intent, or "done"
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
@@ -437,10 +491,15 @@ class HelmsmanEpisode:
         terminal reward."""
         if self.done:
             raise RuntimeError("episode is done")
-        order = decode(action, self.dv_encoding, self.done_output, self.direction_encoding)
+        order = decode(action, self.dv_encoding, self.done_output, self.direction_encoding, self.intents)
         self.decisions += 1
+        if self.intents:
+            self.intent_log.append("done" if order.done else order.intent)
         if not order.done and order.dv_mps > 0.0:
-            self.coast_to(order.true_anomaly_rad)
+            nu = order.true_anomaly_rad
+            if order.intent != "free":  # the named apsis: now if within NOW_TOL_RAD of it
+                nu = _now_or(self.ship, self.planet, nu, NOW_TOL_RAD)
+            self.coast_to(nu)
             if not self.ship.crashed and self.t < self.episode_s:
                 t0 = self.t
                 delivered = self.burn(order.dv_mps, order.angle_rad)
@@ -527,11 +586,16 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
     - Otherwise fix the apsis further from the target, by burning at the other one.
 
     A finite burn misses by a few km (a 400 m/s burn lasts ~26 s), so this takes 1 to 4 burns.
+
+    With `intents` (#107) each apsis burn is ordered by name (a burn at the apoapsis that raises
+    is "raise_periapsis", and so on) and flies exactly as before; only the brake on an orbit that
+    is not bound needs the free burn.
     """
     ship, planet = episode.ship, episode.planet
     r_t = planet.radius_m + episode.target_alt_m
     if is_on_target(ship, planet, episode.target_alt_m):
-        return encode(Burn(0.0, 0.0, 0.0), episode.dv_encoding, episode.done_output, episode.direction_encoding)
+        return encode(Burn(0.0, 0.0, 0.0), episode.dv_encoding, episode.done_output, episode.direction_encoding,
+                      episode.intents)
 
     ra, rp = ship.r_apoapsis, ship.r_periapsis
     if not (np.isfinite(ra) and np.isfinite(ship.eccentricity) and ship.eccentricity < 1.0):
@@ -541,7 +605,7 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
         v_needed = math.sqrt(2.0 * planet.gravitational_parameter * r_t / (r_now * (r_now + r_t)))
         dv = v_needed - norm2(v)
         return encode(Burn(_now_or(ship, planet, 0.0), abs(dv), 0.0 if dv >= 0.0 else math.pi),
-                      episode.dv_encoding, episode.done_output, episode.direction_encoding)
+                      episode.dv_encoding, episode.done_output, episode.direction_encoding, episode.intents)
 
     if abs(ra - r_t) <= apsis_tol_m:
         at_apoapsis = True
@@ -550,10 +614,10 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
     else:
         at_apoapsis = abs(rp - r_t) >= abs(ra - r_t)  # fix the worse apsis from the other one
     return encode(_apsis_burn(ship, planet, at_apoapsis, r_t), episode.dv_encoding, episode.done_output,
-                  episode.direction_encoding)
+                  episode.direction_encoding, episode.intents)
 
 
-def _now_or(ship, planet, nu: float, tol_rad: float = 0.02) -> float:
+def _now_or(ship, planet, nu: float, tol_rad: float = NOW_TOL_RAD) -> float:
     """`nu`, or the vehicle's own true anomaly when it is within `tol_rad` of `nu` (so the burn
     starts now rather than an orbit later)."""
     nu_now = true_anomaly(ship, planet)
@@ -569,7 +633,8 @@ def _apsis_burn(ship, planet, at_apoapsis: bool, r_other: float) -> Burn:
     v_needed = math.sqrt(2.0 * mu * r_other / (r_a * (r_a + r_other)))
     dv = v_needed - v_there
     nu = _now_or(ship, planet, math.pi if at_apoapsis else 0.0)
-    return Burn(nu, abs(dv), 0.0 if dv >= 0.0 else math.pi)
+    intent = (("raise_" if dv >= 0.0 else "lower_") + ("periapsis" if at_apoapsis else "apoapsis"))
+    return Burn(nu, abs(dv), 0.0 if dv >= 0.0 else math.pi, intent=intent)
 
 
 def fly(episode: HelmsmanEpisode, policy) -> HelmsmanEpisode:

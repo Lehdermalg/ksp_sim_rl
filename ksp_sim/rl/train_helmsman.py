@@ -63,6 +63,7 @@ class HelmsmanConfig:
     observe_clock: bool = False    # the share of the 4000 s window left, as a 12th observation (C5)
     direction_encoding: str = "angle"  # "vector": the burn's direction as a 2-vector, u2 and u3 (#99)
     oversample_class: float = 0.0  # share of each epoch's starts that need lowering (#102); 0: off
+    intents: bool = False          # each decision first picks a named intent (#107); needs "vector"
     epochs: int = 300
     episodes_per_epoch: int = 64
     seed: int = 9171
@@ -82,7 +83,7 @@ class HelmsmanConfig:
     save_every: int = 20
 
     def __post_init__(self):
-        _check_direction(self.direction_encoding, self.done_output)
+        _check_direction(self.direction_encoding, self.done_output, self.intents)
         if not 0.0 <= self.oversample_class < 1.0:
             raise ValueError(f"oversample_class is a share in [0, 1), not {self.oversample_class!r}")
         if self.oversample_class > 0.0:
@@ -160,13 +161,13 @@ def start_kwargs(start: str) -> dict:
 def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear",
                 decisions_max: int = DECISIONS_MAX, done_output: bool = False,
                 coast: str = "verlet", observe_clock: bool = False,
-                direction_encoding: str = "angle") -> HelmsmanEpisode:
+                direction_encoding: str = "angle", intents: bool = False) -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
     return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding,
                                             decisions_max=decisions_max, done_output=done_output,
                                             coast=coast, observe_clock=observe_clock,
-                                            direction_encoding=direction_encoding)
+                                            direction_encoding=direction_encoding, intents=intents)
 
 
 def policy_forward(model, obs):
@@ -180,11 +181,13 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     sigma = sigma_at(config, epoch)
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
+    intents = Counter()
     for seed in epoch_seeds(config, epoch):
         ep = new_episode(config.start, seed, reward=config.reward,
                          dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
                          done_output=config.done_output, coast=config.coast,
-                         observe_clock=config.observe_clock, direction_encoding=config.direction_encoding)
+                         observe_clock=config.observe_clock, direction_encoding=config.direction_encoding,
+                         intents=config.intents)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -206,6 +209,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         dvs.append(float(ep.ship.dv_spent_mps))
         outcomes.append(ep.outcome)
         ended_by.append(ep.ended_by)
+        intents.update(ep.intent_log)
 
     advantages = np.concatenate(adv_b)
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
@@ -222,6 +226,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         "ended_by_outcome": dict(sorted(Counter(f"{e}/{o}" for e, o in zip(ended_by, outcomes)).items())),
         "sigma": sigma,
     }
+    if config.intents:  # every decision's intent, "done" included: what the policy picks (#107)
+        stats["intents"] = dict(sorted(intents.items()))
     return batch, stats
 
 
@@ -237,7 +243,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
     tf.keras.utils.set_random_seed(config.seed)
     rng = np.random.default_rng(config.seed)
     model = rl_model.build_model(obs_dim=obs_dim(config.observe_clock), hidden=config.hidden,
-                                 layers=config.layers, action_dim=action_dim(config.done_output, config.direction_encoding))
+                                 layers=config.layers, action_dim=action_dim(config.done_output, config.direction_encoding,
+                                                                             config.intents))
     optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7,
                                          clipnorm=config.clipnorm)
     json.dump(config.to_dict(), open(os.path.join(run_dir, "config.json"), "w"), indent=2)
@@ -245,8 +252,9 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
             "numpy": np.__version__}
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
+    fields = METRIC_FIELDS + (["intents"] if config.intents else [])  # off: the columns as before
     with open(metrics_path, "w", newline="") as f:
-        csv.writer(f).writerow(METRIC_FIELDS)
+        csv.writer(f).writerow(fields)
 
     row = {}
     for epoch in range(config.epochs):
@@ -276,8 +284,10 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
                "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2),
                "ended_by": json.dumps(stats["ended_by"]),
                "ended_by_outcome": json.dumps(stats["ended_by_outcome"]), "sigma": stats["sigma"]}
+        if config.intents:
+            row["intents"] = json.dumps(stats["intents"])
         with open(metrics_path, "a", newline="") as f:
-            csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
+            csv.writer(f).writerow([row[k] for k in fields])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
         if epoch % config.save_every == 0 or epoch == config.epochs - 1:
             _replace_weights(model, os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
@@ -285,7 +295,8 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             f"| decisions {row['mean_decisions']:.2f} | dv {row['mean_dv_mps']:6.1f} m/s "
             f"| loss {row['policy_loss']:+.4f}/{row['value_loss']:.4f} | {stats['outcomes']} "
             f"| ended by {stats['ended_by']} | {row['seconds']:.0f}s"
-            + (f" | sigma {stats['sigma']:.4f}" if config.sigma_final is not None else ""))
+            + (f" | sigma {stats['sigma']:.4f}" if config.sigma_final is not None else "")
+            + (f" | intents {stats['intents']}" if config.intents else ""))
     return row
 
 
@@ -308,15 +319,16 @@ def episode_summary(ep: HelmsmanEpisode, start_vf: float) -> dict:
             "dv_to_target_mps": None if s.crashed else round(dv_to_target_mps(s, ep.planet, ep.target_alt_m), 2),
             "decisions": ep.decisions, "ended_by": ep.ended_by,
             "burns": [{"t_s": round(t, 1), "ordered_mps": round(float(o), 1), "delivered_mps": round(float(d), 1)}
-                      for t, o, d in ep.burns]}
+                      for t, o, d in ep.burns],
+            **({"intents": list(ep.intent_log)} if ep.intents else {})}
 
 
 def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_max: int = DECISIONS_MAX,
              done_output: bool = False, coast: str = "verlet", observe_clock: bool = False,
-             direction_encoding: str = "angle") -> dict:
+             direction_encoding: str = "angle", intents: bool = False) -> dict:
     """Fixed grazing start (1 episode: deterministic) and Gate 0a's evaluation: the hardest start
     distribution, seeds 424242-424249, the policy's mean action (sigma 0), judged at 4000 s.
-    `dv_encoding`, `decisions_max`, `done_output`, `observe_clock` and `direction_encoding` must be the ones the policy
+    `dv_encoding`, `decisions_max`, `done_output`, `observe_clock`, `direction_encoding` and `intents` must be the ones the policy
     trained with (its config's). `coast` may differ from training's; each section records the one flown."""
     out = {}
     for name, start, n in (("fixed_grazing", "grazing", 1), ("hardest", "hardest", episodes)):
@@ -324,7 +336,7 @@ def evaluate(model, episodes: int = 8, dv_encoding: str = "linear", decisions_ma
         for k in range(n):
             ep = new_episode(start, EVAL_SEED + k, dv_encoding=dv_encoding, decisions_max=decisions_max,
                              done_output=done_output, coast=coast, observe_clock=observe_clock,
-                             direction_encoding=direction_encoding)
+                             direction_encoding=direction_encoding, intents=intents)
             vf = ep.ship.norm_velocity_mps / ep.planet.orbital_velocity_mps(ep.ship.current_alt_m)
             eps.append(episode_summary(fly_deterministic(model, ep), vf))
         dv = [e["dv_spent_mps"] for e in eps]
@@ -404,6 +416,9 @@ def main(argv=None) -> int:
     p.add_argument("--oversample-class", type=float,
                    help="share of each epoch's starts drawn from those that need lowering: apoapsis > 80 km "
                         "and semi-major axis >= 70 km altitude (#102; default 0, off)")
+    p.add_argument("--intents", action="store_true", default=None,
+                   help="each decision first picks a named intent: lower/raise apoapsis/periapsis, or a free "
+                        "burn (the vector action); needs --direction-encoding vector (#107)")
     p.add_argument("--epochs", type=int)
     p.add_argument("--episodes-per-epoch", type=int)
     p.add_argument("--seed", type=int)
@@ -426,7 +441,8 @@ def main(argv=None) -> int:
             config = dataclasses.replace(config, coast=args.coast)
             eval_name = f"eval-helmsman-coast-{args.coast}.json"
         model = rl_model.build_model(obs_dim=obs_dim(config.observe_clock), hidden=config.hidden,
-                                     layers=config.layers, action_dim=action_dim(config.done_output, config.direction_encoding))
+                                     layers=config.layers, action_dim=action_dim(config.done_output, config.direction_encoding,
+                                                                             config.intents))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
     else:
         overrides = {k: v for k, v in vars(args).items()
@@ -437,11 +453,12 @@ def main(argv=None) -> int:
         train(config, args.run_dir)
         from ksp_sim.rl import model as rl_model
         model = rl_model.build_model(obs_dim=obs_dim(config.observe_clock), hidden=config.hidden,
-                                     layers=config.layers, action_dim=action_dim(config.done_output, config.direction_encoding))
+                                     layers=config.layers, action_dim=action_dim(config.done_output, config.direction_encoding,
+                                                                             config.intents))
         model.load_weights(os.path.join(args.run_dir, "latest.weights.h5"))
     flown = dict(dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
                  done_output=config.done_output, observe_clock=config.observe_clock,
-                 direction_encoding=config.direction_encoding)
+                 direction_encoding=config.direction_encoding, intents=config.intents)
     result = evaluate(model, coast=config.coast, **flown)
     print_evaluation(result)
     if config.coast == "kepler":

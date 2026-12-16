@@ -92,6 +92,45 @@ class TestClassEvaluation(unittest.TestCase):
                     fly(ep, scripted_order)
                     self.assertEqual(ep.outcome, "on_target", (coast, k, s))
 
+    def test_scripted_helmsman_flies_every_lowering_start_through_named_intents(self):
+        """Scripted first for the named-intents arm (#107): through the intents, the scripted
+        helmsman puts all 96 needs-lowering starts on target on both coasts, with the same burns
+        as through the vector action, and names every burn (no free burn)."""
+        from ksp_sim.helmsman import fly, scripted_order
+        from ksp_sim.rl.train_helmsman import new_episode
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, direction_encoding="vector")
+        for coast in ("kepler", "verlet"):
+            for k, seeds in self.tool.LOWERING_SEEDS.items():
+                for s in seeds:
+                    plain = fly(new_episode("hardest", s, coast=coast, **opts), scripted_order)
+                    named = fly(new_episode("hardest", s, coast=coast, intents=True, **opts), scripted_order)
+                    self.assertEqual(named.outcome, "on_target", (coast, k, s))
+                    self.assertEqual(named.burns, plain.burns, (coast, k, s))
+                    self.assertNotIn("free", named.intent_log)
+
+    def test_the_census_counts_intents(self):
+        """A stub that lowers the apoapsis by 20 m/s, then stops: every order of 1 m/s or more is
+        "lower_apoapsis" and retrograde; without intents the census has no intent count."""
+        from ksp_sim.helmsman import INTENTS, Burn, encode
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, done_output=False,
+                    observe_clock=False, direction_encoding="vector", intents=True)
+        lower = encode(Burn(0.0, 20.0, 0.0, intent="lower_apoapsis"), "squared", direction_encoding="vector",
+                       intents=True)
+        stop = encode(Burn(0.0, 0.0, 0.0), "squared", direction_encoding="vector", intents=True)
+        calls = []
+
+        def policy(obs):
+            calls.append(1)
+            return lower if len(calls) % 2 else stop
+        out = self.tool.evaluate_lowering(policy, "kepler", opts)
+        c = out["census"]
+        self.assertEqual(set(c["intents"]), set(INTENTS))
+        self.assertEqual(c["intents"]["lower_apoapsis"], c["orders_ge_1mps"])
+        self.assertEqual(c["retrograde_abs_gt_90"], c["orders_ge_1mps"])
+        self.assertGreater(c["orders_ge_1mps"], 0)
+        self.assertEqual(self.tool.flown_options(dict(reward="dv", dv_encoding="squared", decisions_max=10))["intents"],
+                         False)
+
     def test_lowering_evaluation_flies_and_counts(self):
         calls = []
 

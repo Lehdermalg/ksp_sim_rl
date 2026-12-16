@@ -634,6 +634,236 @@ class TestSigmaSchedule(unittest.TestCase):
         self.assertEqual(used, sorted(used, reverse=True))
 
 
+class TestIntents(unittest.TestCase):
+    """The named intents (#107): with `intents` a decision is the vector action's four numbers
+    and five scores; the highest names the intent. "free" is the vector action as it stands;
+    the four named ones burn at an apsis, along or against the velocity, by u1's delta-v. Off,
+    everything is as before."""
+
+    OPTS = dict(dv_encoding="squared", direction_encoding="vector")
+
+    @staticmethod
+    def ep(start_km, other_km, coast="kepler", episode_s=EPISODE_S):
+        env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=0,
+                          start_alt_m=start_km * 1e3, start_other_apsis_alt_m=other_km * 1e3)
+        return HelmsmanEpisode.from_environment(env, reward="dv", dv_encoding="squared", decisions_max=10,
+                                                coast=coast, direction_encoding="vector", intents=True,
+                                                episode_s=episode_s)
+
+    @classmethod
+    def order(cls, intent, dv, nu=0.0, angle=0.0):
+        return encode(Burn(nu, dv, angle, intent=intent), intents=True, **cls.OPTS)
+
+    @staticmethod
+    def apsides_km(ep):
+        return alt_km(ep.ship.r_apoapsis), alt_km(ep.ship.r_periapsis)
+
+    def test_action_dim_and_refusals(self):
+        from ksp_sim.helmsman import INTENT_DIM, INTENTS
+        self.assertEqual(INTENTS, ("free", "raise_apoapsis", "lower_apoapsis", "raise_periapsis", "lower_periapsis"))
+        self.assertEqual(action_dim(False, "vector", True), ACTION_DIM + 1 + INTENT_DIM)
+        self.assertEqual(action_dim(False, "vector"), ACTION_DIM + 1)  # off: as before
+        with self.assertRaises(ValueError):
+            action_dim(False, "angle", True)       # the free burn is the vector action
+        with self.assertRaises(ValueError):
+            decode([0.5] * 4, intents=True, **self.OPTS)  # four numbers, not nine
+        with self.assertRaises(ValueError):
+            encode(Burn(0.0, 10.0, 0.0, intent="hover"), intents=True, **self.OPTS)
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig
+        with self.assertRaises(ValueError):
+            HelmsmanConfig(intents=True)            # direction_encoding "angle"
+        self.assertFalse(HelmsmanConfig().intents)
+
+    def test_free_is_the_vector_action(self):
+        rng = np.random.default_rng(3)
+        for _ in range(200):
+            u = rng.uniform(0.0, 1.0, 9)
+            u[4] = u[5:].max() + 0.01               # "free" scores highest
+            a, b = decode(u, intents=True, **self.OPTS), decode(u[:4], **self.OPTS)
+            self.assertEqual(a.intent, "free")
+            self.assertEqual((a.true_anomaly_rad, a.dv_mps, a.angle_rad, a.done),
+                             (b.true_anomaly_rad, b.dv_mps, b.angle_rad, b.done))
+
+    def test_named_intents_fix_place_and_direction_and_keep_u1(self):
+        from ksp_sim.helmsman import INTENT_BURNS, INTENTS
+        rng = np.random.default_rng(4)
+        for k, name in enumerate(INTENTS[1:], start=1):
+            for _ in range(50):
+                u = rng.uniform(0.0, 1.0, 9)
+                u[4 + k] = u[4:].max() + 0.01
+                b, free = decode(u, intents=True, **self.OPTS), decode(u[:4], **self.OPTS)
+                self.assertEqual(b.intent, name)
+                self.assertEqual((b.true_anomaly_rad, b.angle_rad), INTENT_BURNS[name])
+                self.assertEqual((b.dv_mps, b.done), (free.dv_mps, free.done))  # u1, dead zone and all
+
+    def test_done_is_the_dead_zone_under_every_intent(self):
+        from ksp_sim.helmsman import INTENTS
+        for name in INTENTS:
+            u = self.order(name, 50.0)
+            u[1] = DV_DEADZONE
+            self.assertTrue(decode(u, intents=True, **self.OPTS).done, name)
+            ep = self.ep(100, 130)
+            ep.step(u)
+            self.assertEqual((ep.ended_by, ep.burns, ep.intent_log), ("done", [], ["done"]))
+
+    def test_round_trip_and_ties(self):
+        from ksp_sim.helmsman import INTENTS
+        for name in INTENTS:
+            b = decode(self.order(name, 37.0, nu=1.3, angle=2.0), intents=True, **self.OPTS)
+            self.assertEqual(b.intent, name)
+            self.assertAlmostEqual(b.dv_mps, 37.0, places=9)
+        u = np.full(9, 0.5)
+        self.assertEqual(decode(u, intents=True, **self.OPTS).intent, "free")   # a tie: the first
+        u[6] = u[8] = 0.6
+        self.assertEqual(decode(u, intents=True, **self.OPTS).intent, "lower_apoapsis")
+
+    def test_each_named_intent_moves_its_apsis(self):
+        """From a 130 x 100 km orbit, starting at the periapsis: an apoapsis intent burns there and
+        now; a periapsis intent coasts half an orbit to the apoapsis. 8 m/s moves its own apsis by
+        about 10 km (not so far that the apsides swap) and the other by well under one."""
+        for name, moved, sign, at_apoapsis in (("raise_apoapsis", 0, +1, False), ("lower_apoapsis", 0, -1, False),
+                                               ("raise_periapsis", 1, +1, True), ("lower_periapsis", 1, -1, True)):
+            ep = self.ep(100, 130)
+            mu, R = ep.planet.gravitational_parameter, ep.planet.radius_m
+            half = math.pi * math.sqrt((R + 115.0e3) ** 3 / mu)
+            before = self.apsides_km(ep)
+            self.assertEqual(ep.step(self.order(name, 8.0)), 0.0)
+            after = self.apsides_km(ep)
+            self.assertEqual(ep.intent_log, [name])
+            self.assertAlmostEqual(ep.burns[0][0], half if at_apoapsis else 0.0, delta=2.0, msg=name)
+            self.assertAlmostEqual(ep.burns[0][2], 8.0, delta=1e-3)
+            self.assertGreater(sign * (after[moved] - before[moved]), 5.0, name)
+            self.assertLess(abs(after[1 - moved] - before[1 - moved]), 1.0, name)
+
+    def test_a_named_apsis_just_behind_is_here_not_an_orbit_later(self):
+        from ksp_sim.helmsman import NOW_TOL_RAD
+        ep = self.ep(100, 130)
+        ep.coast_until(3.0)  # a few seconds past the periapsis: well inside NOW_TOL_RAD
+        nu = true_anomaly(ep.ship, ep.planet)
+        self.assertTrue(0.0 < nu < NOW_TOL_RAD)
+        ep.step(self.order("lower_apoapsis", 20.0))
+        self.assertEqual(ep.burns[0][0], 3.0)
+
+    def test_no_apsides_burns_now(self):
+        ep = self.ep(100, 100)
+        self.assertLess(ep.ship.eccentricity, 1e-3)
+        ep.step(self.order("raise_periapsis", 20.0))
+        self.assertEqual(ep.burns[0][0], 0.0)
+
+    def test_not_bound_burns_now(self):
+        ep = self.ep(100, 130)
+        ship = ep.ship
+        ship.velocity_mps = np.asarray(ship.velocity_mps, dtype=float) * 1.5
+        ship.calculate_properties(planet=ep.planet)
+        ship.calculate_velocity_r_fi_mps(planet=ep.planet)
+        ship.calculate_ra_rp(planet=ep.planet)
+        self.assertGreaterEqual(ship.eccentricity, 1.0)
+        ep.step(self.order("lower_periapsis", 20.0))
+        self.assertEqual(ep.burns[0][0], 0.0)
+
+    def test_an_apsis_below_the_ground_crashes_with_nothing_flown(self):
+        """A 10 km apoapsis over a periapsis 590 km below the ground: the coast towards the
+        periapsis meets the ground, the episode ends as a crash, and nothing is flown."""
+        for coast in ("kepler", "verlet"):
+            ep = self.ep(10, -590, coast=coast)
+            reward = ep.step(self.order("raise_apoapsis", 50.0))
+            self.assertEqual((ep.outcome, ep.ended_by, ep.burns), ("crashed", "crash", []), coast)
+            self.assertEqual(reward, CRASH_REWARD)
+
+    def test_a_named_apsis_is_reached_exactly_as_a_free_burn_ordered_there(self):
+        """A named intent is the free burn at its apsis and direction, coast included. That holds
+        where the coast doesn't reach the apsis: towards a periapsis at or below the ground from
+        75 km, drag turns the orbit in the air and `coast_to` stops at 3-30 km altitude (its
+        "passed the target" rule), as it does for any order; the burn is flown there."""
+        from ksp_sim.helmsman import INTENT_BURNS
+        for coast in ("kepler", "verlet"):
+            for other in (0, -300, 130):
+                for name, (nu, angle) in INTENT_BURNS.items():
+                    named, free = self.ep(75, other, coast=coast), self.ep(75, other, coast=coast)
+                    named.step(self.order(name, 20.0))
+                    free.step(self.order("free", 20.0, nu=nu, angle=angle))
+                    key = (coast, other, name)
+                    self.assertEqual(named.burns, free.burns, key)
+                    self.assertEqual((named.t, named.outcome, named.ended_by), (free.t, free.outcome, free.ended_by), key)
+
+    def test_an_apsis_after_the_window_ends_on_the_clock_with_nothing_flown(self):
+        ep = self.ep(100, 130, episode_s=300.0)  # the apoapsis is ~1000 s away
+        ep.step(self.order("raise_periapsis", 30.0))
+        self.assertEqual((ep.ended_by, ep.burns), ("clock", []))
+
+    def test_off_the_log_stays_empty_and_decode_is_unchanged(self):
+        e = episode()
+        self.assertFalse(e.intents)
+        e.step(encode(Burn(math.pi, 5.0, 0.0)))
+        self.assertEqual(e.intent_log, [])
+        u = [0.3, 0.6, 0.2, 0.7]
+        self.assertEqual(decode(u, **self.OPTS), decode(u, intents=False, **self.OPTS))
+        self.assertEqual(decode(u, **self.OPTS).intent, "free")
+
+    def test_scripted_helmsman_flies_through_named_intents_alone(self):
+        """Scripted first: through the intents the scripted helmsman flies Gate 0a 8/8, on both
+        coasts, the same burns as through the vector action, and names every burn: it never
+        needs the free burn on these starts."""
+        from ksp_sim.rl.train_helmsman import EVAL_SEED, new_episode
+        for coast in ("kepler", "verlet"):
+            for k in range(8):
+                eps = [fly(new_episode("hardest", EVAL_SEED + k, reward="dv", dv_encoding="squared",
+                                       decisions_max=10, coast=coast, direction_encoding="vector", intents=i),
+                           scripted_order) for i in (False, True)]
+                self.assertEqual([e.outcome for e in eps], ["on_target"] * 2, (coast, k))
+                self.assertEqual(eps[0].burns, eps[1].burns)
+                self.assertNotIn("free", eps[1].intent_log)
+                self.assertEqual(eps[1].intent_log[-1], "done")
+
+    def test_collect_counts_the_intents(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig, collect
+        lower = encode(Burn(0.0, 20.0, 0.0, intent="lower_apoapsis"), intents=True, **self.OPTS)
+
+        def policy(obs, training=False):  # numpy: lower the apoapsis by 20 m/s, every decision
+            n = np.asarray(obs).shape[0]
+            return np.tile(lower, (n, 1)), np.zeros((n, 1))
+        c = HelmsmanConfig(episodes_per_epoch=2, decisions_max=3, coast="kepler", sigma=1e-6, intents=True,
+                           **self.OPTS)
+        batch, stats = collect(policy, c, 0, np.random.default_rng(0))
+        self.assertEqual(batch["actions"].shape[1], 9)
+        self.assertEqual(set(stats["intents"]), {"lower_apoapsis"})
+        self.assertEqual(sum(stats["intents"].values()), len(batch["actions"]))
+
+        def policy4(obs, training=False):
+            n = np.asarray(obs).shape[0]
+            return np.tile([[0.5, 0.2, 0.5, 0.5]], (n, 1)), np.zeros((n, 1))
+        off = HelmsmanConfig(episodes_per_epoch=2, decisions_max=3, coast="kepler", **self.OPTS)
+        self.assertNotIn("intents", collect(policy4, off, 0, np.random.default_rng(0))[1])
+
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+    def test_intents_train_evaluate_and_reload(self):
+        """A nine-output run trains, logs the intents per epoch, records each evaluated episode's
+        intents, and --evaluate-only rebuilds the nine-output model from its config."""
+        import csv, json, os
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "4", "--seed", "1",
+                     "--reward", "dv", "--dv-encoding", "squared", "--decisions-max", "3", "--coast", "kepler",
+                     "--direction-encoding", "vector", "--intents"])
+            self.assertTrue(json.load(open(os.path.join(run_dir, "config.json")))["intents"])
+            rows = list(csv.DictReader(open(os.path.join(run_dir, "metrics.csv"))))
+            self.assertGreater(sum(json.loads(rows[0]["intents"]).values()), 0)
+            first = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            self.assertIn("intents", first["hardest"]["per_episode"][0])
+            th.main(["--run-dir", run_dir, "--evaluate-only"])
+            again = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
+            self.assertEqual(first["hardest"]["per_episode"], again["hardest"]["per_episode"])
+
+    @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+    def test_off_metrics_have_the_old_columns(self):
+        import csv, os
+        from ksp_sim.rl import train_helmsman as th
+        with tempfile.TemporaryDirectory() as run_dir:
+            th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "2", "--seed", "1",
+                     "--decisions-max", "2"])
+            self.assertEqual(next(csv.reader(open(os.path.join(run_dir, "metrics.csv")))), th.METRIC_FIELDS)
+
+
 if __name__ == "__main__":
     unittest.main()
 
