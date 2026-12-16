@@ -1352,3 +1352,38 @@ class TestShaping(unittest.TestCase):
             self.assertNotIn("mean_terminal_reward", head_off)
             self.assertLessEqual(-1.0, float(row_on["mean_terminal_reward"]))
             self.assertLessEqual(float(row_on["mean_terminal_reward"]), 1.0)
+
+
+class TestLogWithShaping(unittest.TestCase):
+    """#114: the log scale (#110) and potential shaping (#111) together, as arm C flies them. Each
+    is tested alone above; here, that shaping still telescopes and leaves the flight alone when the
+    orders are read on the log scale."""
+
+    def shaping(self):
+        t = TestShaping()
+        t.OPTS = {**TestShaping.OPTS, "dv_encoding": "log"}
+        return t
+
+    def test_the_discounted_sum_telescopes_under_log(self):
+        t, ends = self.shaping(), set()
+        for seed, actions in t.flights():
+            ep, phi0, rewards = t.fly(seed, actions, shaping="potential", discount=0.99)
+            off, _, plain = t.fly(seed, actions)
+            self.assertEqual(ep.dv_encoding, "log")
+            self.assertEqual((ep.outcome, ep.ended_by, ep.burns), (off.outcome, off.ended_by, off.burns))
+            got = sum(0.99 ** i * r for i, r in enumerate(rewards))
+            self.assertAlmostEqual(got, 0.99 ** len(rewards) * ep.terminal_reward - phi0, places=12)
+            self.assertAlmostEqual(got, 0.99 * sum(0.99 ** i * r for i, r in enumerate(plain)) - phi0, places=12)
+            ends.add(ep.ended_by)
+        self.assertTrue({"done", "crash"} <= ends, ends)
+
+    def test_scripted_gate_0a_on_target_with_both(self):
+        t = self.shaping()
+        for seed in range(424242, 424250):
+            ep, _, _ = t.fly(seed, None, shaping="potential")
+            self.assertEqual(ep.outcome, "on_target", seed)
+
+    def test_the_trainer_takes_both(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig
+        c = HelmsmanConfig(dv_encoding="log", shaping="potential", intents=True, direction_encoding="vector")
+        self.assertEqual((c.dv_encoding, c.shaping, c.intents), ("log", "potential", True))
