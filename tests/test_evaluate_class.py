@@ -7,6 +7,8 @@ import unittest
 
 import numpy as np
 
+from tests.test_helmsman import same_burns
+
 _TOOL = os.path.join(os.path.dirname(__file__), os.pardir, "tools", "evaluate_class.py")
 
 
@@ -92,6 +94,49 @@ class TestClassEvaluation(unittest.TestCase):
                     fly(ep, scripted_order)
                     self.assertEqual(ep.outcome, "on_target", (coast, k, s))
 
+    def test_scripted_helmsman_flies_every_lowering_start_through_named_intents(self):
+        """Scripted first for the named-intents arm (#107): through the intents, the scripted
+        helmsman puts all 96 needs-lowering starts on target on both coasts, with the same burns
+        as through the vector action (to rounding), and names every burn (no free burn)."""
+        from ksp_sim.helmsman import fly, scripted_order
+        from ksp_sim.rl.train_helmsman import new_episode
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, direction_encoding="vector")
+        for coast in ("kepler", "verlet"):
+            for k, seeds in self.tool.LOWERING_SEEDS.items():
+                for s in seeds:
+                    plain = fly(new_episode("hardest", s, coast=coast, **opts), scripted_order)
+                    named = fly(new_episode("hardest", s, coast=coast, intents=True, **opts), scripted_order)
+                    self.assertEqual(named.outcome, "on_target", (coast, k, s))
+                    same_burns(self, named.burns, plain.burns)
+                    self.assertNotIn("free", named.intent_log)
+
+    def test_the_census_counts_intents(self):
+        """A stub that lowers the apoapsis by 20 m/s, then claims "done": every order of 1 m/s or
+        more is "lower_apoapsis" and retrograde, the stops are counted apart and never as orders
+        (their u1 is not a burn), and without intents the census has no intent count."""
+        from ksp_sim.helmsman import INTENTS, Burn, encode
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, done_output=False,
+                    observe_clock=False, direction_encoding="vector", intents=True)
+        lower = encode(Burn(0.0, 20.0, 0.0, intent="lower_apoapsis"), "squared", direction_encoding="vector",
+                       intents=True)
+        stop = encode(Burn(0.0, 0.0, 0.0), "squared", direction_encoding="vector", intents=True)
+        stop[1] = 0.8  # u1 would be 640 m/s; a "done" is still no order
+        calls = []
+
+        def policy(obs):
+            calls.append(1)
+            return lower if len(calls) % 2 else stop
+        out = self.tool.evaluate_lowering(policy, "kepler", opts)
+        c = out["census"]
+        self.assertEqual(set(c["intents"]), set(INTENTS) - {"done"})   # burns only: "done" flies nothing
+        self.assertEqual(c["decisions_by_intent"]["done"], 96)              # each episode's stop
+        self.assertEqual(c["decisions_by_intent"]["lower_apoapsis"], 96)
+        self.assertEqual(c["intents"]["lower_apoapsis"], c["orders_ge_1mps"])
+        self.assertEqual(c["retrograde_abs_gt_90"], c["orders_ge_1mps"])
+        self.assertGreater(c["orders_ge_1mps"], 0)
+        self.assertEqual(self.tool.flown_options(dict(reward="dv", dv_encoding="squared", decisions_max=10))["intents"],
+                         False)
+
     def test_lowering_evaluation_flies_and_counts(self):
         calls = []
 
@@ -108,6 +153,47 @@ class TestClassEvaluation(unittest.TestCase):
         self.assertLessEqual(out["lowering"]["sma_70_75"]["on_target"], out["lowering"]["per_subclass"]["apo80-105/pe<70"])
         self.assertEqual(out["census"]["retrograde_abs_gt_90"], out["census"]["orders_ge_1mps"])
         self.assertIn("cross_check", out)
+
+    def test_orders_record_how_far_ahead_their_point_lay_and_what_became_of_them(self):
+        """#108, the owner's point on the free burn: its u0 is an absolute anomaly, so an order
+        for a point just behind the vehicle waits nearly an orbit. A stub orders a free burn
+        0.1 rad behind the apoapsis where a hardest start begins: the wait is recorded as about
+        354 degrees, the census counts it over half an orbit, and the order is either flown or
+        the episode's end is recorded. A named apsis within NOW_TOL_RAD waits 0."""
+        import math
+        from ksp_sim.helmsman import Burn, encode
+        behind = encode(Burn(math.pi - 0.1, 20.0, 0.0), "squared", direction_encoding="vector", intents=True)
+        at_apo = encode(Burn(0.0, 20.0, 0.0, intent="raise_periapsis"), "squared", direction_encoding="vector",
+                        intents=True)
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=1, done_output=False, observe_clock=False,
+                    direction_encoding="vector", intents=True)
+        ep, orders = self.tool.fly(lambda obs: behind, 424242, "kepler", opts)
+        o = orders[0]
+        self.assertAlmostEqual(o["wait_deg"], 360.0 - math.degrees(0.1), delta=0.5)
+        self.assertGreater(o["dv_needed_mps"], 0.0)
+        self.assertIn("flown", o)
+        if not o["flown"]:
+            self.assertIn(o["ended_by"], ("crash", "clock"))
+        c = self.tool.census([orders])
+        self.assertEqual((c["free_orders"]["orders"], c["free_orders"]["wait_over_half_orbit"]), (1, 1))
+        _, orders = self.tool.fly(lambda obs: at_apo, 424242, "kepler", opts)
+        self.assertEqual((orders[0]["wait_deg"], orders[0]["flown"]), (0.0, True))
+        self.assertNotIn("free_orders", self.tool.census([orders]))  # a named order is not a free one
+
+    def test_sizes_compare_what_was_ordered_with_what_was_needed(self):
+        e = lambda outcome, spent, orders: {"outcome": outcome, "dv_spent_mps": spent, "orders": orders}
+        o = lambda dv, need, **k: {"dv_mps": dv, "dv_needed_mps": need, **k}
+        eps = [e("on_target", 120.0, [o(100.0, 100.0), o(15.0, 12.0), o(3.0, 4.0), o(0.0, 0.5, done=True)]),
+               e("on_target", 60.0, [o(50.0, 50.0), o(0.5, 1.0)]),
+               e("stable", 10.0, [o(10.0, 30.0)])]
+        z = self.tool.sizes(eps)
+        self.assertEqual((z["episodes"], z["orders"]), (2, 5))                    # the stop is no order
+        self.assertAlmostEqual(z["spent_over_needed_median"], (1.2 + 1.2) / 2)
+        self.assertEqual(z["orders_by_size_mps"]["0-1"], 1)
+        self.assertEqual(z["orders_by_size_mps"]["2-5"], 1)
+        self.assertEqual(z["orders_by_size_mps"]["10-20"], 1)
+        self.assertEqual(sum(z["orders_by_size_mps"].values()), 5)
+        self.assertEqual(self.tool.sizes([eps[2]]), {"episodes": 0})
 
     def test_flown_options_require_the_training_options(self):
         """A config without `decisions_max` (or `reward`, `dv_encoding`) is refused, not flown

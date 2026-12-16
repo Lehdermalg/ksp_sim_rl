@@ -36,7 +36,8 @@ import sys
 import numpy as np
 
 import ksp_sim
-from ksp_sim.helmsman import action_dim, decode, obs_dim
+from ksp_sim.helmsman import (INTENT_BURNS, INTENTS, NOW_TOL_RAD, action_dim, decode, dv_to_target_mps, obs_dim,
+                              true_anomaly)
 from ksp_sim.rl.train_helmsman import EVAL_SEED, needs_lowering, new_episode, policy_forward, start_apsides_km
 
 # L5: the package must come from this tree, not from an installed copy
@@ -113,21 +114,50 @@ def flown_options(cfg):
         raise KeyError(f"config.json lacks {missing}: the options the policy trained with are unknown")
     return dict(reward=cfg["reward"], dv_encoding=cfg["dv_encoding"], decisions_max=cfg["decisions_max"],
                 done_output=cfg.get("done_output", False), observe_clock=cfg.get("observe_clock", False),
-                direction_encoding=cfg.get("direction_encoding", "angle"))
+                direction_encoding=cfg.get("direction_encoding", "angle"), intents=cfg.get("intents", False))
+
+
+def wait_rad(ep, b):
+    """How far ahead, in true anomaly, the order's point lies from where the vehicle is when it is
+    ordered, in [0, 2 pi); 0 where the burn starts at once (no apsides, not bound, or a named apsis
+    within NOW_TOL_RAD). The executor's own rules, read without flying."""
+    nu = true_anomaly(ep.ship, ep.planet)
+    e = ep.ship.eccentricity
+    if not np.isfinite(nu) or not (np.isfinite(e) and e < 1.0):
+        return 0.0
+    to_go = (b.true_anomaly_rad - nu) % (2.0 * math.pi)
+    if b.intent in INTENT_BURNS and min(to_go, 2.0 * math.pi - to_go) < NOW_TOL_RAD:
+        return 0.0
+    return to_go
 
 
 def fly(policy, seed, coast, opts):
-    """σ 0, as `evaluate`: returns the episode and its orders."""
+    """σ 0, as `evaluate`: returns the episode and its orders. Each order records, besides what
+    was ordered, the delta-v still needed when it was ordered (`dv_needed_mps`), how far ahead its
+    point lay (`wait_deg`), and whether it was flown, or what ended the episode first (#108, the
+    owner's points on the free burn's absolute anomaly and on the sizes ordered)."""
     ep = new_episode("hardest", seed, coast=coast, **opts)
     orders = []
     while not ep.done:
         u = np.clip(policy(ep.observe()), 0.0, 1.0)
-        b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding)
-        order = {"dv_mps": round(float(b.dv_mps), 3), "angle_deg": round(math.degrees(b.angle_rad), 2)}
+        b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding, ep.intents)
+        order = {"dv_mps": round(float(b.dv_mps), 3), "angle_deg": round(math.degrees(b.angle_rad), 2),
+                 "dv_needed_mps": None if ep.ship.crashed else round(dv_to_target_mps(ep.ship, ep.planet, ep.target_alt_m), 2)}
+        if not b.done:
+            order["wait_deg"] = round(math.degrees(wait_rad(ep, b)), 2)
+        if ep.intents:  # which choice the decision named (#107); a "done" is no order to fly
+            order["intent"] = b.intent
+            if b.done:
+                order["done"] = True
         if ep.direction_encoding == "vector":  # how far from the centre: a short vector's angle is fragile
             order["vector_length"] = round(math.hypot(u[2] - 0.5, u[3] - 0.5), 4)
         orders.append(order)
+        n = len(ep.burns)
         ep.step(u)
+        if not b.done:
+            order["flown"] = len(ep.burns) > n
+            if not order["flown"] and ep.done:
+                order["ended_by"] = ep.ended_by
     return ep, orders
 
 
@@ -140,7 +170,7 @@ def summary(ep, orders):
 
 
 def census(order_lists):
-    os_ = [o for orders in order_lists for o in orders if o["dv_mps"] >= 1.0]
+    os_ = [o for orders in order_lists for o in orders if o["dv_mps"] >= 1.0 and not o.get("done")]
     a = [o["angle_deg"] for o in os_]
     out = {"orders_ge_1mps": len(a), "retrograde_abs_gt_90": sum(abs(x) > 90.0 for x in a),
            "radial_in_lt_0": sum(x < 0.0 for x in a)}
@@ -148,7 +178,41 @@ def census(order_lists):
     if lengths:
         out["vector_length_median"] = round(float(np.median(lengths)), 4)
         out["vector_length_lt_0_05"] = sum(x < 0.05 for x in lengths)
+    named = [o["intent"] for o in os_ if "intent" in o]
+    if named:  # orders of 1 m/s or more, by intent (#107)
+        out["intents"] = {k: named.count(k) for k in INTENTS if k != "done"}
+    free = [o for orders in order_lists for o in orders
+            if "wait_deg" in o and o.get("intent", "free") == "free" and o["dv_mps"] > 0.0]
+    if free:  # the free burn's point is an absolute anomaly: how often it lies over half an orbit ahead
+        far = [o for o in free if o["wait_deg"] > 180.0]
+        out["free_orders"] = {"orders": len(free), "wait_over_half_orbit": len(far),
+                              "of_those_not_flown": {k: sum(o.get("ended_by") == k for o in far) for k in ("crash", "clock")},
+                              "wait_deg_median": round(float(np.median([o["wait_deg"] for o in free])), 1)}
+    every = [o["intent"] for orders in order_lists for o in orders if "intent" in o]
+    if every:  # every decision, "done" and orders under 1 m/s included
+        out["decisions_by_intent"] = {k: every.count(k) for k in INTENTS}
     return out
+
+
+DV_BINS = (0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0)
+
+
+def sizes(episodes):
+    """What the on-target episodes ordered against what they needed (#108, the owner's question
+    on log-spaced delta-v options): delta-v spent over the delta-v needed at the start (the
+    scripted plan's price), and the orders' sizes in DV_BINS, as ordered and as a share of the
+    delta-v still needed when ordered."""
+    on = [e for e in episodes if e["outcome"] == "on_target" and e["orders"]]
+    if not on:
+        return {"episodes": 0}
+    ratio = [e["dv_spent_mps"] / e["orders"][0]["dv_needed_mps"] for e in on if e["orders"][0]["dv_needed_mps"]]
+    burns = [o for e in on for o in e["orders"] if not o.get("done") and o["dv_mps"] > 0.0]
+    bins = np.histogram([o["dv_mps"] for o in burns], bins=DV_BINS)[0]
+    share = [o["dv_mps"] / o["dv_needed_mps"] for o in burns if o.get("dv_needed_mps")]
+    return {"episodes": len(on), "spent_over_needed_median": round(float(np.median(ratio)), 3) if ratio else None,
+            "spent_over_needed_quartiles": [round(float(q), 3) for q in np.percentile(ratio, (25, 75))] if ratio else None,
+            "orders": len(burns), "orders_by_size_mps": {f"{a:g}-{b:g}": int(n) for a, b, n in zip(DV_BINS, DV_BINS[1:], bins)},
+            "ordered_over_needed_median": round(float(np.median(share)), 3) if share else None}
 
 
 def evaluate_class(policy, coast, opts):
@@ -158,6 +222,7 @@ def evaluate_class(policy, coast, opts):
                     "stable": sum(e["outcome"] in ("on_target", "stable") for e in eps), "per_episode": eps}
     gate = [summary(*fly(policy, EVAL_SEED + k, coast, opts)) for k in range(8)]
     out["census"] = {"class": census([e["orders"] for e in eps]), "gate_0a": census([e["orders"] for e in gate])}
+    out["sizes"] = {"class": sizes(eps), "gate_0a": sizes(gate)}
     if coast == "kepler":
         other = [summary(*fly(policy, s, "verlet", opts)) for s in CLASS_SEEDS]
         out["cross_check"] = {
@@ -185,7 +250,7 @@ def evaluate_lowering(policy, coast, opts):
                                       "on_target": sum(e["outcome"] == "on_target" for s, e in zip(seeds, eps)
                                                        if 70.0 <= sum(start_apsides_km(s)) / 2.0 < 75.0)},
                         "per_episode": eps},
-           "census": census([e["orders"] for e in eps])}
+           "census": census([e["orders"] for e in eps]), "sizes": sizes(eps)}
     if coast == "kepler":
         other = [summary(*fly(policy, s, "verlet", opts)) for s in seeds]
         out["cross_check"] = {
@@ -202,7 +267,8 @@ def load_policy(run_dir):
     m = rl_model.build_model(obs_dim=obs_dim(cfg.get("observe_clock", False)), hidden=cfg["hidden"],
                              layers=cfg["layers"],
                              action_dim=action_dim(cfg.get("done_output", False),
-                                                   cfg.get("direction_encoding", "angle")))
+                                                   cfg.get("direction_encoding", "angle"),
+                                                   cfg.get("intents", False)))
     m.load_weights(os.path.join(run_dir, "latest.weights.h5"))
     return (lambda obs: policy_forward(m, obs)[0]), cfg
 

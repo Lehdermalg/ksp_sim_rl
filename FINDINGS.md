@@ -74,6 +74,7 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 | 2026-12-15 | the direction arm's **`verlet` twins**, seeds 2, 6, 7 (link 12's open question) | [C5 · 13](findings/C5.md#c5-13) | `a88e844` | 3 | 23/24 | 22/24 (8, 7, 7) | 5/5 |
 | 2026-12-15 | the direction arm on **`verlet` for all 8 seeds**, against the same 8 on `kepler` | [C5 · 14](findings/C5.md#c5-14) | `a88e844` (seed 4 `60dc7aa`) | 8 | 59/64 | 58/64 (7, 8, 6, 8, 7, 7, 7, 8) | 8/9 |
 | 2026-12-15 | the direction arm, `kepler`, with **a quarter of each epoch's starts drawn from those that need lowering** (`--oversample-class 0.25`, #104); 424249 on target in 2 seeds | [C5 · 15](findings/C5.md#c5-15) | `fb67524` | 8 | 63/64 | 53/64 (7, 6, 6, 8, 6, 6, 6, 8) | 5/10 |
+| 2026-12-16 | link 12's arm with **named intents and "done" as a sixth choice** (`--intents`, #107; trained on #108's branch); 424249 on target in no seed | [C5 · 16](findings/C5.md#c5-16) | `8d9226a` | 8 | 32/64 | 16/64 (0, 2, 1, 3, 3, 2, 2, 3) | 5/17 |
 
 The commit is the one the arm trained on, as its link states.
 
@@ -171,16 +172,23 @@ L5–L8; the other lessons sit in the chains they came from.
   each epoch's starts from those that need lowering gives 182 against 172 of 768 on them and
   53 against 51 on Gate 0a, both not meaningful. It concentrates rather than spreads: 2 of 8
   seeds solve the region (90 and 89 of 96, the class 64 and 61, Gate 0a 8/8), and the other six
-  order no retrograde burn there at all (link 15).
+  order no retrograde burn there at all (link 15). Named intents with "done" as a sixth choice
+  cost: Gate 0a falls to 16 against 51 of 64, meaningfully, and needs lowering is 45 against
+  172, inconclusive. The choice collapsed early to raising the periapsis and stopping, and the
+  policies stop off target; flown on by the scripted helmsman, every one of those 761 stops
+  reaches the target and pays at least 0.13 more, so the stop is learned, not paid for. `dv`
+  doesn't separate the band's edge (0.03 across 80 → 81 km), and at σ 0.05 a small finishing
+  burn is no better a bet than stopping at a stable near miss (link 16).
 - **Best,** by the pooled count: the direction arm with oversampling, trained on the exact
   coast: 53/64 on target and 63/64 stable on seeds 1–8, 7, 6, 6 on the gate's seeds 1–3 (link
   15), one above link 10's 52/64 and 62/64, not meaningful. The best single policies are
   `helm-over-s4` and `-s8` (link 15) and `helm-dir-verlet-s4` (link 14): Gate 0a 8/8 with
   424249, the class 64, 61 and 64 of 64, needs lowering 90, 89 and 88 of 96.
-- **Next:** the owner's choice, between the rule's fallback, target altitudes of 80, 85 and 90
-  km (#104's mapping, link 15), and an alternative the reviewing session is putting to the
-  owner, since the fallback doesn't address whether a run finds the retrograde burn. For the
-  owner (C5, Open, after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
+- **Next:** the owner's choice of the next arm. By #108's mapping named intents cost (link 16), so
+  `--intents` stays off by default; whether #108 merges with it off is the owner's. Still standing from
+  link 15: the rule's fallback, target altitudes of 80, 85 and 90 km. The owner's candidates after
+  link 16 are under discussion, not decided (C5, Open). For the owner (C5, Open,
+  after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
   observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
   disagree (the owner, 2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's
@@ -245,6 +253,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [13](findings/C5.md#c5-13) | scored, 5/5 held | Link 12's open question: the direction arm trained on `verlet` for seeds 2, 6 and 7, which reached 0/64 of the apoapsis ≥ 105 km class on `kepler`. 1 of 3 reaches it (24/64), so by the rule fixed before the runs it is seed spread, and the next arm stays on `kepler`. In sum the `verlet` runs do better, in 3 of 4 pairs (with the audit, 161 against 15 of 384 on the needs-lowering starts), but seeds 2, 6 and 7 were picked as `kepler` failures; the one unselected pair, the audit seed 4, is 64/64 against 0 on the class, a single data point. The same `kepler` weights fly alike on both coasts (4 differ in 2,688 episodes), so any `verlet` effect would come through training. Twins of the `kepler` successes would test it without the selection. |
 | [14](findings/C5.md#c5-14) | scored, 5/5 and 3/4 held | The direction arm trained on `verlet` for all 8 seeds, against the same 8 on `kepler`: needs lowering 246 against 172 of 768, not meaningful by #100's rule; the class 120 against 98, not meaningful; Gate 0a 58 against 51, inconclusive. Of the `kepler` seeds that reached the class, 1 of 3 still does on `verlet` (seed 1 falls from 55 to 0). Both rules read `kepler`, so the oversampling arm stays there. Whether a run learns the class follows the training path, not the seed or the coast. |
 | [15](findings/C5.md#c5-15) | scored, 5/10 held | The direction arm on `kepler` with a quarter of each epoch's starts drawn from those that need lowering (`--oversample-class 0.25`), 8 seeds: needs lowering 182 against 172 of 768, Gate 0a 53 against 51 of 64, the class 125 against 98 of 512, all not meaningful by #100's rule, so #104's mapping reads the fallback (80/85/90 km); which arm is next is the owner's. Seeds 4 and 8 solve the region (90 and 89 of 96, the class 64 and 61, Gate 0a 8/8 with 424249, alike on `verlet`); the other six order no retrograde burn there. The tripwire is quiet (1 of 1,344 outcomes differs). |
+| [16](findings/C5.md#c5-16) | scored, 5/17 held | Named intents with "done" as a sixth choice (`--intents`, #108's branch at `8d9226a`), link 12's arm otherwise, `kepler`, 8 seeds: Gate 0a 16 against 51 of 64, meaningfully negative, so by the rule it costs; needs lowering 45 against 172 of 768, inconclusive, 1 seed of 8 at ≥ 32/96. The choice collapsed to raising the periapsis and "done" by about epoch 30; 61 of 64 Gate 0a episodes end on "done", 45 off target. From all 761 off-target stops (Gate 0a and needs lowering, seeds 1–8), the scripted helmsman flying on reaches the target and gains ≥ 0.13: the stop is learned, not paid for. The tripwire is quiet. |
 
 ## Lessons
 | lesson | from | one line |
