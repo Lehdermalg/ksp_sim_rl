@@ -95,7 +95,7 @@ class TestDeltaVEncoding(unittest.TestCase):
     def test_unknown_encoding_is_refused(self):
         with self.assertRaises(ValueError):
             episode(dv_encoding="cubic")
-        self.assertEqual(DV_ENCODINGS, ("linear", "squared"))
+        self.assertEqual(DV_ENCODINGS, ("linear", "squared", "log"))
 
     def test_the_scripted_helmsman_flies_the_same_under_both(self):
         """It encodes with the episode's encoding, so its orders and the bar are unchanged."""
@@ -201,8 +201,8 @@ class TestDoneOutput(unittest.TestCase):
 
     def test_off_path_is_mains_arithmetic(self):
         """Off, u1 decodes exactly as before the flag (the dead zone is "done"), and a fourth
-        number is ignored."""
-        for enc in DV_ENCODINGS:
+        number is ignored. ("log" came later, #110: it has no "before".)"""
+        for enc in ("linear", "squared"):
             for u1 in (0.0, 0.05, DV_DEADZONE, DV_DEADZONE + 1e-12, 0.118, 0.2, 0.5, 0.99, 1.0):
                 if u1 <= DV_DEADZONE:  # main's expressions, grouped as main groups them
                     want = 0.0
@@ -685,8 +685,8 @@ class TestIntents(unittest.TestCase):
         self.assertFalse(HelmsmanConfig().intents)
 
     def test_free_is_the_vector_action_with_u1_over_its_whole_range(self):
-        """Where and which way are the vector action's; how much is DV_MAX_MPS u1**2 ("squared")
-        or DV_MAX_MPS u1 ("linear") with no dead zone, so every delta-v the vector action can
+        """Where and which way are the vector action's; how much is DV_MAX_MPS u1**2 ("squared"),
+        DV_MAX_MPS u1 ("linear") or (1 + DV_MAX_MPS)**u1 - 1 ("log", d0 1 m/s) with no dead zone, so every delta-v the vector action can
         order is still reachable, and a small u1 is a small burn, never "done"."""
         rng = np.random.default_rng(3)
         for enc in DV_ENCODINGS:
@@ -697,7 +697,9 @@ class TestIntents(unittest.TestCase):
                 b = decode(u[:4], enc, direction_encoding="vector")
                 self.assertEqual(a.intent, "free")
                 self.assertEqual((a.true_anomaly_rad, a.angle_rad), (b.true_anomaly_rad, b.angle_rad))
-                self.assertAlmostEqual(a.dv_mps, DV_MAX_MPS * (u[1] ** 2 if enc == "squared" else u[1]), places=9)
+                want = ((1.0 + DV_MAX_MPS) ** u[1] - 1.0 if enc == "log"
+                        else DV_MAX_MPS * (u[1] ** 2 if enc == "squared" else u[1]))
+                self.assertAlmostEqual(a.dv_mps, want, places=9)
                 self.assertFalse(a.done)
 
     def test_named_intents_fix_place_and_direction_and_keep_u1(self):
@@ -931,6 +933,65 @@ class TestIntents(unittest.TestCase):
             th.main(["--run-dir", run_dir, "--epochs", "1", "--episodes-per-epoch", "2", "--seed", "1",
                      "--decisions-max", "2"])
             self.assertEqual(next(csv.reader(open(os.path.join(run_dir, "metrics.csv")))), th.METRIC_FIELDS)
+
+
+class TestLogEncoding(unittest.TestCase):
+    """#110: the "log" delta-v scale, d0 ((1 + DV_MAX_MPS / d0)**x - 1) with d0 = 1 m/s, on every
+    path. Opt-in; "linear" and "squared" are untouched (`test_off_path_is_mains_arithmetic`)."""
+
+    PATHS = (dict(), dict(done_output=True), dict(direction_encoding="vector"),
+             dict(direction_encoding="vector", intents=True))
+
+    def test_the_ends_are_exact(self):
+        from ksp_sim.helmsman import DV_LOG_D0_MPS
+        self.assertEqual(DV_LOG_D0_MPS, 1.0)
+        for kw in ({"done_output": True}, {"direction_encoding": "vector", "intents": True}):
+            n = action_dim(**kw)
+            u = np.full(n, 0.5)
+            if kw.get("intents"):
+                u[4:] = [0.9, 0.1, 0.1, 0.1, 0.1, 0.1]  # free
+            else:
+                u[3] = 0.0                               # not done
+            for u1, want in ((0.0, 0.0), (1.0, DV_MAX_MPS)):
+                u[1] = u1
+                self.assertEqual(decode(u, "log", **kw).dv_mps, want)
+        # behind the dead zone: just above it is just above 0, the top is DV_MAX_MPS
+        self.assertTrue(decode([0.2, DV_DEADZONE, 0.5], "log").done)
+        self.assertLess(decode([0.2, DV_DEADZONE + 1e-9, 0.5], "log").dv_mps, 1e-7)
+        self.assertEqual(decode([0.2, 1.0, 0.5], "log").dv_mps, DV_MAX_MPS)
+
+    def test_round_trip_on_every_path(self):
+        for kw in self.PATHS:
+            for dv in (0.01, 0.5, 1.0, 5.0, 20.0, 100.0, 400.0, 1000.0):
+                burn = Burn(1.0, dv, 0.4, intent="raise_periapsis" if kw.get("intents") else "free")
+                back = decode(encode(burn, "log", **kw), "log", **kw)
+                self.assertAlmostEqual(back.dv_mps / dv, 1.0, places=9, msg=(kw, dv))
+                self.assertFalse(back.done)
+
+    def test_a_step_in_u1_is_the_same_ratio_everywhere(self):
+        """The point of the scale: sigma on u1 moves dv + d0 by the same factor at any size."""
+        for u1 in (0.05, 0.2, 0.5, 0.8, 0.95):
+            lo = decode([0.2, u1, 0.5, 0.5, 0.9, 0.1, 0.1, 0.1, 0.1, 0.1], "log",
+                        direction_encoding="vector", intents=True).dv_mps
+            hi = decode([0.2, u1 + 0.05, 0.5, 0.5, 0.9, 0.1, 0.1, 0.1, 0.1, 0.1], "log",
+                        direction_encoding="vector", intents=True).dv_mps
+            self.assertAlmostEqual((hi + 1.0) / (lo + 1.0), 1001.0 ** 0.05, places=9)
+
+    def test_the_scripted_helmsman_flies_gate_0a_through_the_choices(self):
+        from ksp_sim.rl.train_helmsman import new_episode
+        on = 0
+        for seed in range(424242, 424250):
+            ep = new_episode("hardest", seed, reward="dv", dv_encoding="log", decisions_max=10, coast="kepler",
+                             direction_encoding="vector", intents=True)
+            while not ep.done:
+                ep.step(scripted_order(ep))
+            on += ep.outcome == "on_target"
+        self.assertEqual(on, 8)
+
+    def test_the_trainer_takes_it(self):
+        from ksp_sim.rl.train_helmsman import HelmsmanConfig
+        self.assertEqual(HelmsmanConfig(dv_encoding="log").dv_encoding, "log")
+        self.assertEqual(HelmsmanConfig().dv_encoding, "linear")
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ METRIC_FIELDS = ["epoch", "mean_return", "max_return", "mean_decisions", "mean_d
 class HelmsmanConfig:
     start: str = "hardest"         # "hardest" (Gate 0a's start distribution) | "grazing"
     reward: str = "k10"            # "k10" (C5 link 2) | "dv": delta-v to target (#40)
-    dv_encoding: str = "linear"    # u1 -> delta-v: "linear" (links 2-3) | "squared" (#75 review)
+    dv_encoding: str = "linear"    # u1 -> delta-v: "linear" (links 2-3) | "squared" (#75 review) | "log" (#110)
     decisions_max: int = DECISIONS_MAX  # orders per episode; 5 in links 2-4
     done_output: bool = False      # "done" as a fourth output, u1 delta-v only (C5, the "done" arm)
     coast: str = "verlet"          # "verlet" (links 1-6) | "kepler": exact orbit above the atmosphere
@@ -417,7 +417,7 @@ def main(argv=None) -> int:
     p.add_argument("--start", choices=("hardest", "grazing"))
     p.add_argument("--reward", choices=REWARDS, help="terminal reward: k10 (C5 link 2) or dv (#40)")
     p.add_argument("--dv-encoding", choices=DV_ENCODINGS,
-                   help="u1 -> delta-v above the dead zone: linear (links 2-3) or squared (#75 review)")
+                   help="u1 -> delta-v above the dead zone: linear (links 2-3), squared (#75 review) or log (#110)")
     p.add_argument("--decisions-max", type=int, help=f"orders per episode (default {DECISIONS_MAX})")
     p.add_argument("--done-output", action="store_true", default=None,
                    help='"done" as a fourth output; u1 orders delta-v only, with no dead zone')
