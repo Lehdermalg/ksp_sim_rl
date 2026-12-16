@@ -186,7 +186,8 @@ L5–L8; the other lessons sit in the chains they came from.
   424249, the class 64, 61 and 64 of 64, needs lowering 90, 89 and 88 of 96.
 - **Next:** the owner's choice of the next arm. By #108's mapping named intents cost (link 16), so
   `--intents` stays off by default; whether #108 merges with it off is the owner's. Still standing from
-  link 15: the rule's fallback, target altitudes of 80, 85 and 90 km. For the owner (C5, Open,
+  link 15: the rule's fallback, target altitudes of 80, 85 and 90 km. The owner's candidates after
+  link 16 are under discussion, not decided (C5, Open). For the owner (C5, Open,
   after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
   observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
