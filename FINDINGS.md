@@ -42,7 +42,8 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 - hardest starts, seeds 424242–424249, σ 0, judged at 4000 s;
 - **on target** = stable with both apsides within ±5 km of 75 km;
 - counts are summed over an arm's seeds;
-- **the gate:** ≥ 6/8 on target on each of 3 seeds named before training (ROADMAP).
+- **the gate:** ≥ 6/8 on target on each of 3 seeds named before training (ROADMAP). **Met:**
+  tagged `gate-0a` at `e85b7d4` on 2026-12-16 (C5 link 10).
 
 **The scripted bars** on the same evaluation:
 - the scripted pilot, 8/8 on target (C2 link 8);
@@ -202,8 +203,8 @@ L5–L8; the other lessons sit in the chains they came from.
   detected (link 19). The owner kept the log scale and dropped shaping, as unproven: #113 and
   #116 were closed unmerged, `--shaping` is not on `main`, and `--dv-encoding log` is (C5, Open,
   Decided). Which arm comes next is the owner's. `--intents` stays off by default (link 16). The rule's fallback from link 15, target altitudes of
-  80, 85 and 90 km, still stands. For the owner (C5, Open,
-  after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
+  80, 85 and 90 km, still stands. Gate 0a is met: the owner tagged `gate-0a` at `e85b7d4` on
+  2026-12-16 (C5 link 10; ROADMAP). The clock in the
   observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
   disagree (the owner, 2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's
