@@ -181,13 +181,15 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     sigma = sigma_at(config, epoch)
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
-    intents = Counter()
+    intents, intents_lowering = Counter(), Counter()
     for seed in epoch_seeds(config, epoch):
         ep = new_episode(config.start, seed, reward=config.reward,
                          dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
                          done_output=config.done_output, coast=config.coast,
                          observe_clock=config.observe_clock, direction_encoding=config.direction_encoding,
                          intents=config.intents)
+        R = ep.planet.radius_m
+        lowering = needs_lowering((ep.ship.r_apoapsis - R) / 1e3, (ep.ship.r_periapsis - R) / 1e3)
         obs_l, act_l, logp_l, val_l, rew_l = [], [], [], [], []
         while not ep.done:
             obs = ep.observe()
@@ -210,6 +212,8 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         outcomes.append(ep.outcome)
         ended_by.append(ep.ended_by)
         intents.update(ep.intent_log)
+        if lowering:
+            intents_lowering.update(ep.intent_log)
 
     advantages = np.concatenate(adv_b)
     advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
@@ -226,8 +230,9 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
         "ended_by_outcome": dict(sorted(Counter(f"{e}/{o}" for e, o in zip(ended_by, outcomes)).items())),
         "sigma": sigma,
     }
-    if config.intents:  # every decision's intent, "done" included: what the policy picks (#107)
-        stats["intents"] = dict(sorted(intents.items()))
+    if config.intents:  # every decision's choice, "done" included: what the policy picks (#107),
+        stats["intents"] = dict(sorted(intents.items()))  # and on the starts that need lowering
+        stats["intents_lowering"] = dict(sorted(intents_lowering.items()))
     return batch, stats
 
 
@@ -252,7 +257,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
             "numpy": np.__version__}
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
-    fields = METRIC_FIELDS + (["intents"] if config.intents else [])  # off: the columns as before
+    fields = METRIC_FIELDS + (["intents", "intents_lowering"] if config.intents else [])  # off: as before
     with open(metrics_path, "w", newline="") as f:
         csv.writer(f).writerow(fields)
 
@@ -286,6 +291,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
                "ended_by_outcome": json.dumps(stats["ended_by_outcome"]), "sigma": stats["sigma"]}
         if config.intents:
             row["intents"] = json.dumps(stats["intents"])
+            row["intents_lowering"] = json.dumps(stats["intents_lowering"])
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in fields])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))

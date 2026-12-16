@@ -55,28 +55,35 @@ The orbit is judged at `EPISODE_S` (4000 s, as Gate 0a's evaluation): after the 
 the vehicle coasts there unless its orbit is already stable, which in vacuum it keeps.
 
 With `intents` (C5, the named-intents arm, #107) a decision first names what it is for, and is
-nine numbers: the vector action's four, then five scores, one per intent in `INTENTS`. The
-highest score picks the intent (the first on a tie):
+ten numbers: the vector action's four, then six scores, one per choice in `INTENTS`. The highest
+score picks (the first on a tie):
 
-    free             the vector action as it stands: u0 where, u1 how much, (u2, u3) which way.
+    free             a burn where u0 says, the way (u2, u3) say, as the vector action.
     raise_apoapsis   prograde at the periapsis: true anomaly 0, along the velocity.
     lower_apoapsis   retrograde at the periapsis: true anomaly 0, against the velocity.
     raise_periapsis  prograde at the apoapsis: true anomaly pi, along the velocity.
     lower_periapsis  retrograde at the apoapsis: true anomaly pi, against the velocity.
+    done             the helmsman's own claim that it is finished: nothing is flown and the
+                     episode ends.
 
-u1 is the delta-v of every intent, and u1 <= DV_DEADZONE is "done" whatever the intent. A named
-intent ignores u0, u2 and u3. Where it burns is the named apsis, reached as any order's point is:
+"Done" is a choice of its own, not a small burn: u1 is the delta-v of every burn over the whole
+of [0, 1], DV_MAX_MPS * u1 ("linear") or DV_MAX_MPS * u1**2 ("squared"), with no dead zone, so
+a tiny u1 is a tiny burn (an order of 0 m/s flies nothing and ends nothing, as with
+`done_output`). The owner (2026-12-16): "the helmsman needs to explicitly claim their decisions
+are completed"; a near-zero burn is neither "done" nor "do nothing". A named intent ignores u0,
+u2 and u3. Where it burns is the named apsis, reached as any order's point is:
 - within `NOW_TOL_RAD` of it, the burn starts now (as the scripted helmsman's `_now_or`);
 - on an orbit with e < E_MIN (no apsides) or e >= 1 (not bound), it starts now, as any order does;
-- otherwise the vehicle coasts there, drag and all. A coast that meets the ground first ends the
-  episode as a crash, and one that meets the 4000 s window first ends it on the clock, with
-  nothing flown, just as for a free burn ordered at that point.
+- otherwise the vehicle coasts there, drag and all, by `coast_to`: a coast that meets the ground
+  first ends the episode as a crash, one that meets the 4000 s window first ends it on the
+  clock, with nothing flown, and one through the atmosphere can stop where drag turns the
+  target behind the vehicle (#109), all just as for a free burn ordered at that point.
 
-The free burn keeps every order the vector action can give: an intent narrows nothing the policy
-could do before, it adds four orders it can pick by name. Why (C5 links 14, 15): a run either
-finds the retrograde burn that lowers an apoapsis or never orders retrograde at all; with
-intents "lower" is one of five discrete choices from the first epoch, place and direction
-included. Needs `direction_encoding="vector"`.
+The free burn keeps the place and direction of every order the vector action can give, and u1
+still reaches every delta-v from 0 to DV_MAX_MPS: an intent narrows nothing the policy could
+do before. Why (C5 links 14, 15): a run either finds the retrograde burn that lowers an
+apoapsis or never orders retrograde at all; with intents "lower" is one of six discrete choices
+from the first epoch, place and direction included. Needs `direction_encoding="vector"`.
 
 With `observe_clock` (C5, the clock arm) the observation has one more number at its end: the
 share of that window still left, (episode_s - t) / episode_s, in [0, 1]. Without it the policy
@@ -104,9 +111,9 @@ EPISODE_S = 4000.0
 OBS_DIM = 11  # without `observe_clock`; with it, OBS_DIM + 1 (see `obs_dim`)
 ACTION_DIM = 3  # without `done_output`; with it, ACTION_DIM + 1 (see `action_dim`)
 DONE_THRESHOLD = 0.5  # u3 above it is "done", with `done_output`
-# The named intents (#107), in the order of their scores u4..u8. Each named one is a burn at an
-# apsis (true anomaly), along or against the velocity (angle from it).
-INTENTS = ("free", "raise_apoapsis", "lower_apoapsis", "raise_periapsis", "lower_periapsis")
+# The named intents (#107), in the order of their scores u4..u9. Each named burn is at an apsis
+# (true anomaly), along or against the velocity (angle from it); "done" ends the episode.
+INTENTS = ("free", "raise_apoapsis", "lower_apoapsis", "raise_periapsis", "lower_periapsis", "done")
 INTENT_DIM = len(INTENTS)
 INTENT_BURNS = {"raise_apoapsis": (0.0, 0.0), "lower_apoapsis": (0.0, math.pi),
                 "raise_periapsis": (math.pi, 0.0), "lower_periapsis": (math.pi, math.pi)}
@@ -153,7 +160,7 @@ class Burn:
     dv_mps: float
     angle_rad: float
     done: bool = False  # the order ends the episode; without `done_output`, dv 0 is "done"
-    intent: str = "free"  # with `intents`, which one (#107); otherwise always "free"
+    intent: str = "free"  # with `intents`, which choice (#107), "done" included; otherwise always "free"
 
 
 def action_dim(done_output: bool = False, direction_encoding: str = "angle", intents: bool = False) -> int:
@@ -189,11 +196,12 @@ def decode(action, dv_encoding: str = "linear", done_output: bool = False, direc
         n = ACTION_DIM + 1
         if u.size < n + INTENT_DIM:
             raise ValueError(f"with intents an action is {n + INTENT_DIM} numbers, not {u.size}")
-        burn = decode(u[:n], dv_encoding, direction_encoding="vector")
-        burn.intent = INTENTS[int(np.argmax(u[n:n + INTENT_DIM]))]
-        if burn.intent != "free":
-            burn.true_anomaly_rad, burn.angle_rad = INTENT_BURNS[burn.intent]
-        return burn
+        intent = INTENTS[int(np.argmax(u[n:n + INTENT_DIM]))]
+        dv = DV_MAX_MPS * (u[1] ** 2 if dv_encoding == "squared" else u[1])  # no dead zone: "done" is a choice
+        nu, angle = 2.0 * math.pi * u[0], math.atan2(u[3] - 0.5, u[2] - 0.5)
+        if intent in INTENT_BURNS:
+            nu, angle = INTENT_BURNS[intent]
+        return Burn(true_anomaly_rad=nu, dv_mps=dv, angle_rad=angle, done=intent == "done", intent=intent)
     if direction_encoding == "vector":
         if u.size < ACTION_DIM + 1:
             raise ValueError(f"with direction_encoding 'vector' an action is {ACTION_DIM + 1} numbers, not {u.size}")
@@ -221,15 +229,21 @@ def decode(action, dv_encoding: str = "linear", done_output: bool = False, direc
 def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False,
            direction_encoding: str = "angle", intents: bool = False) -> np.ndarray:
     """Inverse of `decode`, for the scripted helmsman and for tests. dv 0 encodes "done", and
-    so does `burn.done`. With `intents`, `burn.intent` scores INTENT_HIGH, the rest INTENT_LOW."""
+    so does `burn.done`. With `intents`, the choice scores INTENT_HIGH, the rest INTENT_LOW: "done"
+    when `burn.done`, `burn.intent` is "done" or dv is 0, `burn.intent` otherwise; u1 is the delta-v
+    without a dead zone."""
     _check_encoding(dv_encoding)
     _check_direction(direction_encoding, done_output, intents)
     if intents:
         if burn.intent not in INTENTS:
             raise ValueError(f"intent must be one of {INTENTS}, not {burn.intent!r}")
+        done = burn.done or burn.intent == "done" or burn.dv_mps <= 0.0
         scores = np.full(INTENT_DIM, INTENT_LOW)
-        scores[INTENTS.index(burn.intent)] = INTENT_HIGH
-        return np.append(encode(burn, dv_encoding, direction_encoding="vector"), scores)
+        scores[INTENTS.index("done" if done else burn.intent)] = INTENT_HIGH
+        u = encode(Burn(burn.true_anomaly_rad, 1.0, burn.angle_rad), dv_encoding, direction_encoding="vector")
+        x = 0.0 if done else max(burn.dv_mps, 0.0) / DV_MAX_MPS
+        u[1] = math.sqrt(x) if dv_encoding == "squared" else x
+        return np.append(np.clip(u, 0.0, 1.0), scores)
     if direction_encoding == "vector":
         u = encode(burn, dv_encoding)
         u[2] = 0.5 + VECTOR_RADIUS * math.cos(burn.angle_rad)
@@ -323,7 +337,7 @@ class HelmsmanEpisode:
         self.observe_clock = bool(observe_clock)
         self.direction_encoding = direction_encoding
         self.intents = bool(intents)
-        self.intent_log = []  # with intents: each decision's intent, or "done"
+        self.intent_log = []  # with intents: each decision's choice, "done" included
         self.episode_s = episode_s
         self.t = 0.0
         self.decisions = 0
@@ -494,7 +508,7 @@ class HelmsmanEpisode:
         order = decode(action, self.dv_encoding, self.done_output, self.direction_encoding, self.intents)
         self.decisions += 1
         if self.intents:
-            self.intent_log.append("done" if order.done else order.intent)
+            self.intent_log.append(order.intent)
         if not order.done and order.dv_mps > 0.0:
             nu = order.true_anomaly_rad
             if order.intent != "free":  # the named apsis: now if within NOW_TOL_RAD of it
@@ -588,8 +602,8 @@ def scripted_order(episode: HelmsmanEpisode, apsis_tol_m: float = 2.5e3) -> np.n
     A finite burn misses by a few km (a 400 m/s burn lasts ~26 s), so this takes 1 to 4 burns.
 
     With `intents` (#107) each apsis burn is ordered by name (a burn at the apoapsis that raises
-    is "raise_periapsis", and so on) and flies exactly as before; only the brake on an orbit that
-    is not bound needs the free burn.
+    is "raise_periapsis", and so on) and flies exactly as before; on target it orders "done". Only
+    the brake on an orbit that is not bound needs the free burn.
     """
     ship, planet = episode.ship, episode.planet
     r_t = planet.radius_m + episode.target_alt_m

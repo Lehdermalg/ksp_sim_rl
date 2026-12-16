@@ -124,8 +124,10 @@ def fly(policy, seed, coast, opts):
         u = np.clip(policy(ep.observe()), 0.0, 1.0)
         b = decode(u, ep.dv_encoding, ep.done_output, ep.direction_encoding, ep.intents)
         order = {"dv_mps": round(float(b.dv_mps), 3), "angle_deg": round(math.degrees(b.angle_rad), 2)}
-        if ep.intents:  # which intent the order named (#107)
+        if ep.intents:  # which choice the decision named (#107); a "done" is no order to fly
             order["intent"] = b.intent
+            if b.done:
+                order["done"] = True
         if ep.direction_encoding == "vector":  # how far from the centre: a short vector's angle is fragile
             order["vector_length"] = round(math.hypot(u[2] - 0.5, u[3] - 0.5), 4)
         orders.append(order)
@@ -142,7 +144,7 @@ def summary(ep, orders):
 
 
 def census(order_lists):
-    os_ = [o for orders in order_lists for o in orders if o["dv_mps"] >= 1.0]
+    os_ = [o for orders in order_lists for o in orders if o["dv_mps"] >= 1.0 and not o.get("done")]
     a = [o["angle_deg"] for o in os_]
     out = {"orders_ge_1mps": len(a), "retrograde_abs_gt_90": sum(abs(x) > 90.0 for x in a),
            "radial_in_lt_0": sum(x < 0.0 for x in a)}
@@ -152,7 +154,10 @@ def census(order_lists):
         out["vector_length_lt_0_05"] = sum(x < 0.05 for x in lengths)
     named = [o["intent"] for o in os_ if "intent" in o]
     if named:  # orders of 1 m/s or more, by intent (#107)
-        out["intents"] = {k: named.count(k) for k in INTENTS}
+        out["intents"] = {k: named.count(k) for k in INTENTS if k != "done"}
+    every = [o["intent"] for orders in order_lists for o in orders if "intent" in o]
+    if every:  # every decision, "done" and orders under 1 m/s included
+        out["decisions_by_intent"] = {k: every.count(k) for k in INTENTS}
     return out
 
 

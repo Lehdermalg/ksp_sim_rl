@@ -634,11 +634,20 @@ class TestSigmaSchedule(unittest.TestCase):
         self.assertEqual(used, sorted(used, reverse=True))
 
 
+def same_burns(test, a, b):
+    """Two lists of (start time, ordered, delivered) burns, equal to rounding (1e-9 relative)."""
+    test.assertEqual(len(a), len(b))
+    for x, y in zip(a, b):
+        for p, q in zip(x, y):
+            test.assertAlmostEqual(float(p), float(q), delta=1e-9 * max(1.0, abs(float(p))))
+
+
 class TestIntents(unittest.TestCase):
     """The named intents (#107): with `intents` a decision is the vector action's four numbers
-    and five scores; the highest names the intent. "free" is the vector action as it stands;
-    the four named ones burn at an apsis, along or against the velocity, by u1's delta-v. Off,
-    everything is as before."""
+    and six scores; the highest names the choice. "free" burns where u0 and the way (u2, u3)
+    say; the four named ones burn at an apsis, along or against the velocity; "done" ends the
+    episode. u1 is the delta-v over the whole of [0, 1], no dead zone. Off, everything is as
+    before."""
 
     OPTS = dict(dv_encoding="squared", direction_encoding="vector")
 
@@ -660,13 +669,14 @@ class TestIntents(unittest.TestCase):
 
     def test_action_dim_and_refusals(self):
         from ksp_sim.helmsman import INTENT_DIM, INTENTS
-        self.assertEqual(INTENTS, ("free", "raise_apoapsis", "lower_apoapsis", "raise_periapsis", "lower_periapsis"))
+        self.assertEqual(INTENTS, ("free", "raise_apoapsis", "lower_apoapsis", "raise_periapsis", "lower_periapsis",
+                                   "done"))
         self.assertEqual(action_dim(False, "vector", True), ACTION_DIM + 1 + INTENT_DIM)
         self.assertEqual(action_dim(False, "vector"), ACTION_DIM + 1)  # off: as before
         with self.assertRaises(ValueError):
             action_dim(False, "angle", True)       # the free burn is the vector action
         with self.assertRaises(ValueError):
-            decode([0.5] * 4, intents=True, **self.OPTS)  # four numbers, not nine
+            decode([0.5] * 9, intents=True, **self.OPTS)  # nine numbers, not ten
         with self.assertRaises(ValueError):
             encode(Burn(0.0, 10.0, 0.0, intent="hover"), intents=True, **self.OPTS)
         from ksp_sim.rl.train_helmsman import HelmsmanConfig
@@ -674,45 +684,69 @@ class TestIntents(unittest.TestCase):
             HelmsmanConfig(intents=True)            # direction_encoding "angle"
         self.assertFalse(HelmsmanConfig().intents)
 
-    def test_free_is_the_vector_action(self):
+    def test_free_is_the_vector_action_with_u1_over_its_whole_range(self):
+        """Where and which way are the vector action's; how much is DV_MAX_MPS u1**2 ("squared")
+        or DV_MAX_MPS u1 ("linear") with no dead zone, so every delta-v the vector action can
+        order is still reachable, and a small u1 is a small burn, never "done"."""
         rng = np.random.default_rng(3)
-        for _ in range(200):
-            u = rng.uniform(0.0, 1.0, 9)
-            u[4] = u[5:].max() + 0.01               # "free" scores highest
-            a, b = decode(u, intents=True, **self.OPTS), decode(u[:4], **self.OPTS)
-            self.assertEqual(a.intent, "free")
-            self.assertEqual((a.true_anomaly_rad, a.dv_mps, a.angle_rad, a.done),
-                             (b.true_anomaly_rad, b.dv_mps, b.angle_rad, b.done))
+        for enc in DV_ENCODINGS:
+            for _ in range(200):
+                u = rng.uniform(0.0, 1.0, 10)
+                u[4] = u[5:].max() + 0.01           # "free" scores highest
+                a = decode(u, enc, intents=True, direction_encoding="vector")
+                b = decode(u[:4], enc, direction_encoding="vector")
+                self.assertEqual(a.intent, "free")
+                self.assertEqual((a.true_anomaly_rad, a.angle_rad), (b.true_anomaly_rad, b.angle_rad))
+                self.assertAlmostEqual(a.dv_mps, DV_MAX_MPS * (u[1] ** 2 if enc == "squared" else u[1]), places=9)
+                self.assertFalse(a.done)
 
     def test_named_intents_fix_place_and_direction_and_keep_u1(self):
         from ksp_sim.helmsman import INTENT_BURNS, INTENTS
         rng = np.random.default_rng(4)
-        for k, name in enumerate(INTENTS[1:], start=1):
+        for k, name in enumerate(INTENTS[1:5], start=1):
             for _ in range(50):
-                u = rng.uniform(0.0, 1.0, 9)
+                u = rng.uniform(0.0, 1.0, 10)
                 u[4 + k] = u[4:].max() + 0.01
-                b, free = decode(u, intents=True, **self.OPTS), decode(u[:4], **self.OPTS)
+                b = decode(u, intents=True, **self.OPTS)
                 self.assertEqual(b.intent, name)
                 self.assertEqual((b.true_anomaly_rad, b.angle_rad), INTENT_BURNS[name])
-                self.assertEqual((b.dv_mps, b.done), (free.dv_mps, free.done))  # u1, dead zone and all
+                self.assertAlmostEqual(b.dv_mps, DV_MAX_MPS * u[1] ** 2, places=9)
+                self.assertFalse(b.done)
 
-    def test_done_is_the_dead_zone_under_every_intent(self):
+    def test_done_is_its_own_choice(self):
+        """"Done" ends the episode with nothing flown whatever u1 says; any other choice with
+        u1 = 0 is a burn of 0 m/s: nothing is flown and nothing ends."""
         from ksp_sim.helmsman import INTENTS
-        for name in INTENTS:
-            u = self.order(name, 50.0)
-            u[1] = DV_DEADZONE
-            self.assertTrue(decode(u, intents=True, **self.OPTS).done, name)
+        for u1 in (0.0, 0.05, 0.5, 1.0):
+            u = self.order("done", 0.0)
+            u[1] = u1
+            self.assertTrue(decode(u, intents=True, **self.OPTS).done)
             ep = self.ep(100, 130)
             ep.step(u)
-            self.assertEqual((ep.ended_by, ep.burns, ep.intent_log), ("done", [], ["done"]))
+            self.assertEqual((ep.done, ep.ended_by, ep.burns, ep.intent_log), (True, "done", [], ["done"]))
+        for name in INTENTS[:5]:
+            u = self.order(name, 50.0)
+            u[1] = 0.0
+            b = decode(u, intents=True, **self.OPTS)
+            self.assertEqual((b.intent, b.dv_mps, b.done), (name, 0.0, False))
+            ep = self.ep(100, 130)
+            ep.step(u)
+            self.assertEqual((ep.done, ep.burns, ep.intent_log, ep.t), (False, [], [name], 0.0))
+        tiny = self.order("lower_apoapsis", 0.5)  # half a metre per second is a burn, not a stop
+        ep = self.ep(100, 130)
+        ep.step(tiny)
+        self.assertFalse(ep.done)
+        self.assertAlmostEqual(ep.burns[0][2], 0.5, delta=1e-3)
 
     def test_round_trip_and_ties(self):
         from ksp_sim.helmsman import INTENTS
-        for name in INTENTS:
+        for name in INTENTS[:5]:
             b = decode(self.order(name, 37.0, nu=1.3, angle=2.0), intents=True, **self.OPTS)
             self.assertEqual(b.intent, name)
             self.assertAlmostEqual(b.dv_mps, 37.0, places=9)
-        u = np.full(9, 0.5)
+        for done in (Burn(0.0, 0.0, 0.0), Burn(1.0, 20.0, 0.0, done=True), Burn(1.0, 20.0, 0.0, intent="done")):
+            self.assertEqual(decode(encode(done, intents=True, **self.OPTS), intents=True, **self.OPTS).intent, "done")
+        u = np.full(10, 0.5)
         self.assertEqual(decode(u, intents=True, **self.OPTS).intent, "free")   # a tie: the first
         u[6] = u[8] = 0.6
         self.assertEqual(decode(u, intents=True, **self.OPTS).intent, "lower_apoapsis")
@@ -802,7 +836,8 @@ class TestIntents(unittest.TestCase):
 
     def test_scripted_helmsman_flies_through_named_intents_alone(self):
         """Scripted first: through the intents the scripted helmsman flies Gate 0a 8/8, on both
-        coasts, the same burns as through the vector action, and names every burn: it never
+        coasts, the same burns as through the vector action (the orders agree to rounding: u1
+        no longer passes through the dead zone), names every burn and ends on "done": it never
         needs the free burn on these starts."""
         from ksp_sim.rl.train_helmsman import EVAL_SEED, new_episode
         for coast in ("kepler", "verlet"):
@@ -811,7 +846,7 @@ class TestIntents(unittest.TestCase):
                                        decisions_max=10, coast=coast, direction_encoding="vector", intents=i),
                            scripted_order) for i in (False, True)]
                 self.assertEqual([e.outcome for e in eps], ["on_target"] * 2, (coast, k))
-                self.assertEqual(eps[0].burns, eps[1].burns)
+                same_burns(self, eps[0].burns, eps[1].burns)
                 self.assertNotIn("free", eps[1].intent_log)
                 self.assertEqual(eps[1].intent_log[-1], "done")
 
@@ -825,7 +860,7 @@ class TestIntents(unittest.TestCase):
         c = HelmsmanConfig(episodes_per_epoch=2, decisions_max=3, coast="kepler", sigma=1e-6, intents=True,
                            **self.OPTS)
         batch, stats = collect(policy, c, 0, np.random.default_rng(0))
-        self.assertEqual(batch["actions"].shape[1], 9)
+        self.assertEqual(batch["actions"].shape[1], 10)
         self.assertEqual(set(stats["intents"]), {"lower_apoapsis"})
         self.assertEqual(sum(stats["intents"].values()), len(batch["actions"]))
 
@@ -837,8 +872,9 @@ class TestIntents(unittest.TestCase):
 
     @pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
     def test_intents_train_evaluate_and_reload(self):
-        """A nine-output run trains, logs the intents per epoch, records each evaluated episode's
-        intents, and --evaluate-only rebuilds the nine-output model from its config."""
+        """A ten-output run trains, logs the choices per epoch (all starts, and those that need
+        lowering), records each evaluated episode's choices, and --evaluate-only rebuilds the
+        ten-output model from its config."""
         import csv, json, os
         from ksp_sim.rl import train_helmsman as th
         with tempfile.TemporaryDirectory() as run_dir:
@@ -848,6 +884,7 @@ class TestIntents(unittest.TestCase):
             self.assertTrue(json.load(open(os.path.join(run_dir, "config.json")))["intents"])
             rows = list(csv.DictReader(open(os.path.join(run_dir, "metrics.csv"))))
             self.assertGreater(sum(json.loads(rows[0]["intents"]).values()), 0)
+            self.assertIn("intents_lowering", rows[0])
             first = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
             self.assertIn("intents", first["hardest"]["per_episode"][0])
             th.main(["--run-dir", run_dir, "--evaluate-only"])

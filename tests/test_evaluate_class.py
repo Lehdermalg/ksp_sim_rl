@@ -7,6 +7,8 @@ import unittest
 
 import numpy as np
 
+from tests.test_helmsman import same_burns
+
 _TOOL = os.path.join(os.path.dirname(__file__), os.pardir, "tools", "evaluate_class.py")
 
 
@@ -95,7 +97,7 @@ class TestClassEvaluation(unittest.TestCase):
     def test_scripted_helmsman_flies_every_lowering_start_through_named_intents(self):
         """Scripted first for the named-intents arm (#107): through the intents, the scripted
         helmsman puts all 96 needs-lowering starts on target on both coasts, with the same burns
-        as through the vector action, and names every burn (no free burn)."""
+        as through the vector action (to rounding), and names every burn (no free burn)."""
         from ksp_sim.helmsman import fly, scripted_order
         from ksp_sim.rl.train_helmsman import new_episode
         opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, direction_encoding="vector")
@@ -105,18 +107,20 @@ class TestClassEvaluation(unittest.TestCase):
                     plain = fly(new_episode("hardest", s, coast=coast, **opts), scripted_order)
                     named = fly(new_episode("hardest", s, coast=coast, intents=True, **opts), scripted_order)
                     self.assertEqual(named.outcome, "on_target", (coast, k, s))
-                    self.assertEqual(named.burns, plain.burns, (coast, k, s))
+                    same_burns(self, named.burns, plain.burns)
                     self.assertNotIn("free", named.intent_log)
 
     def test_the_census_counts_intents(self):
-        """A stub that lowers the apoapsis by 20 m/s, then stops: every order of 1 m/s or more is
-        "lower_apoapsis" and retrograde; without intents the census has no intent count."""
+        """A stub that lowers the apoapsis by 20 m/s, then claims "done": every order of 1 m/s or
+        more is "lower_apoapsis" and retrograde, the stops are counted apart and never as orders
+        (their u1 is not a burn), and without intents the census has no intent count."""
         from ksp_sim.helmsman import INTENTS, Burn, encode
         opts = dict(reward="dv", dv_encoding="squared", decisions_max=10, done_output=False,
                     observe_clock=False, direction_encoding="vector", intents=True)
         lower = encode(Burn(0.0, 20.0, 0.0, intent="lower_apoapsis"), "squared", direction_encoding="vector",
                        intents=True)
         stop = encode(Burn(0.0, 0.0, 0.0), "squared", direction_encoding="vector", intents=True)
+        stop[1] = 0.8  # u1 would be 640 m/s; a "done" is still no order
         calls = []
 
         def policy(obs):
@@ -124,7 +128,9 @@ class TestClassEvaluation(unittest.TestCase):
             return lower if len(calls) % 2 else stop
         out = self.tool.evaluate_lowering(policy, "kepler", opts)
         c = out["census"]
-        self.assertEqual(set(c["intents"]), set(INTENTS))
+        self.assertEqual(set(c["intents"]), set(INTENTS) - {"done"})   # burns only: "done" flies nothing
+        self.assertEqual(c["decisions_by_intent"]["done"], 96)              # each episode's stop
+        self.assertEqual(c["decisions_by_intent"]["lower_apoapsis"], 96)
         self.assertEqual(c["intents"]["lower_apoapsis"], c["orders_ge_1mps"])
         self.assertEqual(c["retrograde_abs_gt_90"], c["orders_ge_1mps"])
         self.assertGreater(c["orders_ge_1mps"], 0)
