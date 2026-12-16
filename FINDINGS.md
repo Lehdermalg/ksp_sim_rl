@@ -189,9 +189,9 @@ L5–L8; the other lessons sit in the chains they came from.
   `helm-over-s4` and `-s8` (link 15) and `helm-dir-verlet-s4` (link 14): Gate 0a 8/8 with
   424249, the class 64, 61 and 64 of 64, needs lowering 90, 89 and 88 of 96. Link 17's log
   scale "works" against link 16's arm, not on the gate: 43/64.
-- **Next:** the shaping arm (#113, against link 16's arm) is training; then the owner's call on the
-  log scale (link 17: it works) and on a combination arm, a candidate not decided (C5, Open).
-  `--intents` stays off by default (link 16). The rule's fallback from link 15, target altitudes of
+- **Next:** the shaping arm (#113, against link 16's arm) is scored, with its link 18 in #113.
+  Next by the owner's decision: the combined arm, log scale plus shaping, against link 17's arm
+  (C5, Open). What to make of the log scale (link 17: it works) is the owner's call. `--intents` stays off by default (link 16). The rule's fallback from link 15, target altitudes of
   80, 85 and 90 km, still stands. For the owner (C5, Open,
   after link 10): whether to tag `gate-0a` at `e85b7d4`. The clock in the
   observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
