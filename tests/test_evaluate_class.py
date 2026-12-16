@@ -154,6 +154,47 @@ class TestClassEvaluation(unittest.TestCase):
         self.assertEqual(out["census"]["retrograde_abs_gt_90"], out["census"]["orders_ge_1mps"])
         self.assertIn("cross_check", out)
 
+    def test_orders_record_how_far_ahead_their_point_lay_and_what_became_of_them(self):
+        """#108, the owner's point on the free burn: its u0 is an absolute anomaly, so an order
+        for a point just behind the vehicle waits nearly an orbit. A stub orders a free burn
+        0.1 rad behind the apoapsis where a hardest start begins: the wait is recorded as about
+        354 degrees, the census counts it over half an orbit, and the order is either flown or
+        the episode's end is recorded. A named apsis within NOW_TOL_RAD waits 0."""
+        import math
+        from ksp_sim.helmsman import Burn, encode
+        behind = encode(Burn(math.pi - 0.1, 20.0, 0.0), "squared", direction_encoding="vector", intents=True)
+        at_apo = encode(Burn(0.0, 20.0, 0.0, intent="raise_periapsis"), "squared", direction_encoding="vector",
+                        intents=True)
+        opts = dict(reward="dv", dv_encoding="squared", decisions_max=1, done_output=False, observe_clock=False,
+                    direction_encoding="vector", intents=True)
+        ep, orders = self.tool.fly(lambda obs: behind, 424242, "kepler", opts)
+        o = orders[0]
+        self.assertAlmostEqual(o["wait_deg"], 360.0 - math.degrees(0.1), delta=0.5)
+        self.assertGreater(o["dv_needed_mps"], 0.0)
+        self.assertIn("flown", o)
+        if not o["flown"]:
+            self.assertIn(o["ended_by"], ("crash", "clock"))
+        c = self.tool.census([orders])
+        self.assertEqual((c["free_orders"]["orders"], c["free_orders"]["wait_over_half_orbit"]), (1, 1))
+        _, orders = self.tool.fly(lambda obs: at_apo, 424242, "kepler", opts)
+        self.assertEqual((orders[0]["wait_deg"], orders[0]["flown"]), (0.0, True))
+        self.assertNotIn("free_orders", self.tool.census([orders]))  # a named order is not a free one
+
+    def test_sizes_compare_what_was_ordered_with_what_was_needed(self):
+        e = lambda outcome, spent, orders: {"outcome": outcome, "dv_spent_mps": spent, "orders": orders}
+        o = lambda dv, need, **k: {"dv_mps": dv, "dv_needed_mps": need, **k}
+        eps = [e("on_target", 120.0, [o(100.0, 100.0), o(15.0, 12.0), o(3.0, 4.0), o(0.0, 0.5, done=True)]),
+               e("on_target", 60.0, [o(50.0, 50.0), o(0.5, 1.0)]),
+               e("stable", 10.0, [o(10.0, 30.0)])]
+        z = self.tool.sizes(eps)
+        self.assertEqual((z["episodes"], z["orders"]), (2, 5))                    # the stop is no order
+        self.assertAlmostEqual(z["spent_over_needed_median"], (1.2 + 1.2) / 2)
+        self.assertEqual(z["orders_by_size_mps"]["0-1"], 1)
+        self.assertEqual(z["orders_by_size_mps"]["2-5"], 1)
+        self.assertEqual(z["orders_by_size_mps"]["10-20"], 1)
+        self.assertEqual(sum(z["orders_by_size_mps"].values()), 5)
+        self.assertEqual(self.tool.sizes([eps[2]]), {"episodes": 0})
+
     def test_flown_options_require_the_training_options(self):
         """A config without `decisions_max` (or `reward`, `dv_encoding`) is refused, not flown
         under a default it never trained with; the later flags default to off."""
