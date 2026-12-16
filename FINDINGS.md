@@ -117,7 +117,8 @@ decision per second.
 ### C3
 **C3. What does the cheapest ascent look like, and can a learner find a cheaper one?**
 (#7, #29, #30) [Full log](findings/C3.md).
-- **Status: waiting for Gate 0a.**
+- **Status: waiting for Gate 0p** (Gate 0a met: `gate-0a` at `e85b7d4`, 2026-12-16; ROADMAP:
+  Gate 0b follows Gate 0p).
 - **Believed now:**
   - the vehicle matches the craft (link 5);
   - drag hardly matters for it (link 2);
