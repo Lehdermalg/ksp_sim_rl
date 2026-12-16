@@ -22,7 +22,8 @@ gives the share of them still left. Each decision is three numbers in (0, 1):
                 e < E_MIN (true anomaly undefined) or e >= 1, it starts now.
     u1  how much: u1 <= DV_DEADZONE orders no burn and ends the episode ("done"); above it,
                 DV_MAX_MPS * x with x = (u1 - DV_DEADZONE) / (1 - DV_DEADZONE) ("linear"),
-                or DV_MAX_MPS * x**2 ("squared", see DV_ENCODINGS).
+                DV_MAX_MPS * x**2 ("squared"), or DV_LOG_D0_MPS * ((1 + DV_MAX_MPS / DV_LOG_D0_MPS)**x - 1)
+                ("log"; see DV_ENCODINGS).
     u2  which way: 2 pi (u2 - 0.5) from the velocity vector, positive towards radially out.
                 0.5 = prograde, 0 or 1 = retrograde.
 
@@ -67,7 +68,7 @@ score picks (the first on a tie):
                      episode ends.
 
 "Done" is a choice of its own, not a small burn: u1 is the delta-v of every burn over the whole
-of [0, 1], DV_MAX_MPS * u1 ("linear") or DV_MAX_MPS * u1**2 ("squared"), with no dead zone, so
+of [0, 1], DV_MAX_MPS * u1 ("linear"), DV_MAX_MPS * u1**2 ("squared") or the "log" scale, with no dead zone, so
 a tiny u1 is a tiny burn. An order of 0 m/s is the limit of one: it coasts to its point like any
 order and flies nothing there, so 0 and 1e-6 m/s end at the same time (without intents a 0 m/s
 order stays where it is, as before). The owner (2026-12-16): "the helmsman needs to explicitly claim their decisions
@@ -141,7 +142,12 @@ REWARDS = ("k10", "dv")
 # sigma 0.05). "squared" gives small orders more of the range: 20 m/s sits at u1 0.227 instead
 # of 0.118, and sigma 0.05 spreads it by about +-16 m/s instead of +-56; a 450 m/s first burn
 # becomes coarser, about +-75 m/s. The maximum, the dead zone and "done" are unchanged.
-DV_ENCODINGS = ("linear", "squared")
+# "log" (#110, after C5 link 16): DV_LOG_D0_MPS * ((1 + DV_MAX_MPS / DV_LOG_D0_MPS)**x - 1), so x = 0 is
+# exactly 0 and x = 1 is DV_MAX_MPS, and above d0 the scale is logarithmic: sigma 0.05 on u1 moves an
+# order by about ln(1001) * 0.05, 35 %, wherever it is (squared: 0.4-14 m/s around 5 m/s). The
+# untrained mean order (u1 near 0.5) is about 31 m/s instead of 250.
+DV_ENCODINGS = ("linear", "squared", "log")
+DV_LOG_D0_MPS = 1.0
 # How the burn's direction is encoded (#99). "angle": u2 alone, 2 pi (u2 - 0.5) (links 1-10).
 # "vector": the angle of (u2 - 0.5, u3 - 0.5). `encode` writes a vector of length VECTOR_RADIUS.
 DIRECTION_ENCODINGS = ("angle", "vector")
@@ -174,6 +180,18 @@ def obs_dim(observe_clock: bool = False) -> int:
     return OBS_DIM + 1 if observe_clock else OBS_DIM
 
 
+def _dv_log(x: float) -> float:
+    """The "log" scale: x in [0, 1] to delta-v, 0 at 0 and DV_MAX_MPS at 1."""
+    if x >= 1.0:  # exactly the maximum, which expm1(log1p(...)) misses by an ulp
+        return DV_MAX_MPS
+    return min(DV_LOG_D0_MPS * math.expm1(x * math.log1p(DV_MAX_MPS / DV_LOG_D0_MPS)), DV_MAX_MPS)
+
+
+def _x_log(dv_mps: float) -> float:
+    """Inverse of `_dv_log`."""
+    return math.log1p(max(dv_mps, 0.0) / DV_LOG_D0_MPS) / math.log1p(DV_MAX_MPS / DV_LOG_D0_MPS)
+
+
 def _check_encoding(dv_encoding: str) -> None:
     if dv_encoding not in DV_ENCODINGS:
         raise ValueError(f"dv_encoding must be one of {DV_ENCODINGS}, not {dv_encoding!r}")
@@ -198,7 +216,8 @@ def decode(action, dv_encoding: str = "linear", done_output: bool = False, direc
         if u.size < n + INTENT_DIM:
             raise ValueError(f"with intents an action is {n + INTENT_DIM} numbers, not {u.size}")
         intent = INTENTS[int(np.argmax(u[n:n + INTENT_DIM]))]
-        dv = DV_MAX_MPS * (u[1] ** 2 if dv_encoding == "squared" else u[1])  # no dead zone: "done" is a choice
+        dv = (_dv_log(u[1]) if dv_encoding == "log"
+              else DV_MAX_MPS * (u[1] ** 2 if dv_encoding == "squared" else u[1]))  # no dead zone: "done" is a choice
         nu, angle = 2.0 * math.pi * u[0], math.atan2(u[3] - 0.5, u[2] - 0.5)
         if intent in INTENT_BURNS:
             nu, angle = INTENT_BURNS[intent]
@@ -213,11 +232,13 @@ def decode(action, dv_encoding: str = "linear", done_output: bool = False, direc
         if u.size < ACTION_DIM + 1:
             raise ValueError(f"with done_output an action is {ACTION_DIM + 1} numbers, not {u.size}")
         x = u[1]
-        dv = DV_MAX_MPS * (x ** 2 if dv_encoding == "squared" else x)
+        dv = _dv_log(x) if dv_encoding == "log" else DV_MAX_MPS * (x ** 2 if dv_encoding == "squared" else x)
         done = bool(u[3] > DONE_THRESHOLD)
     else:
         if u[1] <= DV_DEADZONE:
             dv = 0.0
+        elif dv_encoding == "log":
+            dv = _dv_log((u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE))
         elif dv_encoding == "squared":
             dv = DV_MAX_MPS * ((u[1] - DV_DEADZONE) / (1.0 - DV_DEADZONE)) ** 2
         else:
@@ -243,7 +264,8 @@ def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False,
         scores[INTENTS.index("done" if done else burn.intent)] = INTENT_HIGH
         u = encode(Burn(burn.true_anomaly_rad, 1.0, burn.angle_rad), dv_encoding, direction_encoding="vector")
         x = 0.0 if done else max(burn.dv_mps, 0.0) / DV_MAX_MPS
-        u[1] = math.sqrt(x) if dv_encoding == "squared" else x
+        u[1] = ((0.0 if done else _x_log(burn.dv_mps)) if dv_encoding == "log"
+                else math.sqrt(x) if dv_encoding == "squared" else x)
         return np.append(np.clip(u, 0.0, 1.0), scores)
     if direction_encoding == "vector":
         u = encode(burn, dv_encoding)
@@ -253,11 +275,13 @@ def encode(burn: Burn, dv_encoding: str = "linear", done_output: bool = False,
     u2 = 0.5 + (((burn.angle_rad + math.pi) % (2.0 * math.pi)) - math.pi) / (2.0 * math.pi)
     if done_output:
         x = max(burn.dv_mps, 0.0) / DV_MAX_MPS
-        u1 = math.sqrt(x) if dv_encoding == "squared" else x
+        u1 = _x_log(burn.dv_mps) if dv_encoding == "log" else math.sqrt(x) if dv_encoding == "squared" else x
         u3 = 1.0 if (burn.done or burn.dv_mps <= 0.0) else 0.0
         return np.clip(np.array([u0, u1, u2, u3], dtype=float), 0.0, 1.0)
     if burn.done or burn.dv_mps <= 0.0:
         u1 = 0.0
+    elif dv_encoding == "log":
+        u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * _x_log(burn.dv_mps)
     elif dv_encoding == "squared":
         u1 = DV_DEADZONE + (1.0 - DV_DEADZONE) * math.sqrt(burn.dv_mps / DV_MAX_MPS)
     else:  # grouped as before the squared encoding, so linear stays bit-identical
