@@ -725,18 +725,39 @@ class TestIntents(unittest.TestCase):
             ep.step(u)
             self.assertEqual((ep.done, ep.ended_by, ep.burns, ep.intent_log), (True, "done", [], ["done"]))
         for name in INTENTS[:5]:
-            u = self.order(name, 50.0)
+            u = self.order(name, 50.0, nu=0.3 * 2 * math.pi)
             u[1] = 0.0
             b = decode(u, intents=True, **self.OPTS)
             self.assertEqual((b.intent, b.dv_mps, b.done), (name, 0.0, False))
             ep = self.ep(100, 130)
             ep.step(u)
-            self.assertEqual((ep.done, ep.burns, ep.intent_log, ep.t), (False, [], [name], 0.0))
+            self.assertEqual((ep.done, ep.intent_log, [d for _, _, d in ep.burns]), (False, [name], [0.0]))
         tiny = self.order("lower_apoapsis", 0.5)  # half a metre per second is a burn, not a stop
         ep = self.ep(100, 130)
         ep.step(tiny)
         self.assertFalse(ep.done)
         self.assertAlmostEqual(ep.burns[0][2], 0.5, delta=1e-3)
+
+    def test_zero_is_the_limit_of_a_small_burn(self):
+        """0 m/s and 1e-6 m/s are flown alike: both coast to their point and deliver nothing
+        there, decision after decision, so they end at the same time and the same way (the
+        review of #108: 0 stayed put and ran to the cap at t 0, 0.001 m/s coasted)."""
+        from ksp_sim.helmsman import INTENTS
+        for name in INTENTS[:5]:
+            for coast in ("kepler", "verlet"):
+                ends = []
+                for dv in (0.0, 1e-6):
+                    ep = self.ep(100, 60, coast=coast)
+                    u = self.order(name, 5.0, nu=0.3 * 2 * math.pi)
+                    u[1] = math.sqrt(dv / DV_MAX_MPS)
+                    ts = []
+                    while not ep.done:
+                        ep.step(u)
+                        ts.append(ep.t)
+                    ends.append((ts, ep.ended_by, ep.outcome))
+                self.assertEqual(ends[0], ends[1], (name, coast))
+                if name == "free":
+                    self.assertGreater(ends[0][0][0], 0.0)  # it coasted, it didn't stay at t 0
 
     def test_round_trip_and_ties(self):
         from ksp_sim.helmsman import INTENTS
@@ -863,6 +884,16 @@ class TestIntents(unittest.TestCase):
         self.assertEqual(batch["actions"].shape[1], 10)
         self.assertEqual(set(stats["intents"]), {"lower_apoapsis"})
         self.assertEqual(sum(stats["intents"].values()), len(batch["actions"]))
+        self.assertEqual(stats["intent_ties"], 0)
+
+        def tied(obs, training=False):  # two scores far past 1: every clipped sample ties
+            n = np.asarray(obs).shape[0]
+            u = lower.copy()
+            u[4:] = [0.0, 0.0, 3.0, 3.0, 0.0, 0.0]
+            return np.tile(u, (n, 1)), np.zeros((n, 1))
+        stats = collect(tied, c, 0, np.random.default_rng(0))[1]
+        self.assertEqual(stats["intent_ties"], sum(stats["intents"].values()))
+        self.assertEqual(set(stats["intents"]), {"lower_apoapsis"})   # the first of the tied pair
 
         def policy4(obs, training=False):
             n = np.asarray(obs).shape[0]
@@ -885,6 +916,7 @@ class TestIntents(unittest.TestCase):
             rows = list(csv.DictReader(open(os.path.join(run_dir, "metrics.csv"))))
             self.assertGreater(sum(json.loads(rows[0]["intents"]).values()), 0)
             self.assertIn("intents_lowering", rows[0])
+            self.assertEqual(int(rows[0]["intent_ties"]), 0)
             first = json.load(open(os.path.join(run_dir, "eval-helmsman.json")))
             self.assertIn("intents", first["hardest"]["per_episode"][0])
             th.main(["--run-dir", run_dir, "--evaluate-only"])

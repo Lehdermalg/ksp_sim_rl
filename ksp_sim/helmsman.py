@@ -68,8 +68,9 @@ score picks (the first on a tie):
 
 "Done" is a choice of its own, not a small burn: u1 is the delta-v of every burn over the whole
 of [0, 1], DV_MAX_MPS * u1 ("linear") or DV_MAX_MPS * u1**2 ("squared"), with no dead zone, so
-a tiny u1 is a tiny burn (an order of 0 m/s flies nothing and ends nothing, as with
-`done_output`). The owner (2026-12-16): "the helmsman needs to explicitly claim their decisions
+a tiny u1 is a tiny burn. An order of 0 m/s is the limit of one: it coasts to its point like any
+order and flies nothing there, so 0 and 1e-6 m/s end at the same time (without intents a 0 m/s
+order stays where it is, as before). The owner (2026-12-16): "the helmsman needs to explicitly claim their decisions
 are completed"; a near-zero burn is neither "done" nor "do nothing". A named intent ignores u0,
 u2 and u3. Where it burns is the named apsis, reached as any order's point is:
 - within `NOW_TOL_RAD` of it, the burn starts now (as the scripted helmsman's `_now_or`);
@@ -509,7 +510,9 @@ class HelmsmanEpisode:
         self.decisions += 1
         if self.intents:
             self.intent_log.append(order.intent)
-        if not order.done and order.dv_mps > 0.0:
+        # With intents every order but "done" coasts to its point, a 0 m/s one included: 0 is the
+        # limit of a small burn, not a stop and not a "do nothing here" (#107, review of #108).
+        if not order.done and (order.dv_mps > 0.0 or self.intents):
             nu = order.true_anomaly_rad
             if order.intent != "free":  # the named apsis: now if within NOW_TOL_RAD of it
                 nu = _now_or(self.ship, self.planet, nu, NOW_TOL_RAD)

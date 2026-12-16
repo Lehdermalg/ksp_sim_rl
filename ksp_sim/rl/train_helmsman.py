@@ -28,7 +28,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.environment import Environment
-from ksp_sim.helmsman import (COASTS, DECISIONS_MAX, DIRECTION_ENCODINGS, DV_ENCODINGS, REWARDS, HelmsmanEpisode,
+from ksp_sim.helmsman import (COASTS, DECISIONS_MAX, DIRECTION_ENCODINGS, DV_ENCODINGS, INTENT_DIM, REWARDS, HelmsmanEpisode,
                               _check_direction, action_dim, obs_dim, dv_to_target_mps)
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
@@ -182,6 +182,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     returns, decisions, dvs, outcomes, ended_by = [], [], [], [], []
     intents, intents_lowering = Counter(), Counter()
+    ties = 0  # decisions whose top choice score is shared: only where the sample's clip put two at one edge
     for seed in epoch_seeds(config, epoch):
         ep = new_episode(config.start, seed, reward=config.reward,
                          dv_encoding=config.dv_encoding, decisions_max=config.decisions_max,
@@ -195,6 +196,9 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
             obs = ep.observe()
             mu, value = policy_forward(model, obs)
             action = sample_action(mu, sigma, rng)
+            if config.intents:
+                scores = action[-INTENT_DIM:]
+                ties += int(np.count_nonzero(scores == scores.max()) > 1)
             obs_l.append(obs)
             act_l.append(action)
             logp_l.append(float(np.sum(gaussian_log_prob_np(mu, sigma, action))))
@@ -233,6 +237,7 @@ def collect(model, config: HelmsmanConfig, epoch: int, rng):
     if config.intents:  # every decision's choice, "done" included: what the policy picks (#107),
         stats["intents"] = dict(sorted(intents.items()))  # and on the starts that need lowering
         stats["intents_lowering"] = dict(sorted(intents_lowering.items()))
+        stats["intent_ties"] = ties
     return batch, stats
 
 
@@ -257,7 +262,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
             "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
             "numpy": np.__version__}
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
-    fields = METRIC_FIELDS + (["intents", "intents_lowering"] if config.intents else [])  # off: as before
+    fields = METRIC_FIELDS + (["intents", "intents_lowering", "intent_ties"] if config.intents else [])  # off: as before
     with open(metrics_path, "w", newline="") as f:
         csv.writer(f).writerow(fields)
 
@@ -292,6 +297,7 @@ def train(config: HelmsmanConfig, run_dir: str, log=_log) -> dict:
         if config.intents:
             row["intents"] = json.dumps(stats["intents"])
             row["intents_lowering"] = json.dumps(stats["intents_lowering"])
+            row["intent_ties"] = stats["intent_ties"]
         with open(metrics_path, "a", newline="") as f:
             csv.writer(f).writerow([row[k] for k in fields])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
