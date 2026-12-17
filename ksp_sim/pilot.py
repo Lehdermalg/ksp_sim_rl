@@ -149,3 +149,157 @@ class ScriptedPilot:
         flight = Flight(*fields)
         self.flights.append(flight)
         return flight
+
+
+# ------------------------------------------------------------------ the learned pilot (#123)
+# Gate 0p, step two. The policy acts from the order's point to the burn's end: every
+# `DECISION_S` it sets a rate demand and a throttle, held for that many `BURN_DT_S` steps. It owns
+# ignition (it may burn while it turns) and the throttle; the burn still ends where the Δv spent
+# reaches the order (the last step trimmed), as the exact executor's. The lead turn during the
+# coast stays `ScriptedPilot`'s: link 20 found it costs nothing measurable.
+DECISION_S = 0.5
+ORDER_S_MAX = 120.0  # from the order's point: an order not delivered by then ends where it is
+PILOT_OBS_DIM = 12
+PILOT_ACTION_DIM = 2  # (u0, u1) in (0, 1): rate demand 2 u0 - 1, throttle 100 u1
+CORRECTION_CAP = 2.0  # the order's score is -min(correction / max(ordered, DV_FLOOR), cap)
+DV_FLOOR_MPS = 10.0
+FAILED_SCORE = -CORRECTION_CAP  # a crash, or an orbit that is not bound, during the order
+
+
+def _speed(mu: float, r: float, rp: float, ra: float) -> float:
+    """Vis-viva at radius r on the orbit with apsides rp, ra."""
+    return math.sqrt(max(mu * (2.0 / r - 2.0 / (rp + ra)), 0.0))
+
+
+def correction_dv_mps(mu: float, rp1: float, ra1: float, rp2: float, ra2: float) -> float:
+    """Δv to take the orbit (rp1, ra1) to (rp2, ra2) the scripted helmsman's way, apsis to apsis:
+    one burn at an apsis moves the other apsis, a second at the new other apsis moves the
+    first. The cheaper of the two orders. Orientation is ignored, as the helmsman ignores it."""
+    def via(r_fixed, r_other1, r_target_other, r_target_fixed):
+        # burn at r_fixed: the other apsis r_other1 -> r_target_other
+        dv1 = abs(_speed(mu, r_fixed, r_fixed, r_target_other) - _speed(mu, r_fixed, r_fixed, r_other1))
+        # burn at r_target_other: r_fixed -> r_target_fixed
+        dv2 = abs(_speed(mu, r_target_other, r_target_fixed, r_target_other)
+                  - _speed(mu, r_target_other, r_fixed, r_target_other))
+        return dv1 + dv2
+    return min(via(rp1, ra1, ra2, rp2), via(ra1, rp1, rp2, ra2))
+
+
+def order_score(correction_mps: float, ordered_mps: float) -> float:
+    """The learned pilot's reward for one order: minus the correction Δv, as a share of the
+    order (at least `DV_FLOOR_MPS`), capped at `CORRECTION_CAP`. 0 is the exact executor."""
+    return -min(correction_mps / max(ordered_mps, DV_FLOOR_MPS), CORRECTION_CAP)
+
+
+def observe_order(ship, planet, angle_rad: float, ordered_mps: float, delivered_mps: float,
+                  t_since_point_s: float) -> np.ndarray:
+    """What the learned pilot sees each decision: the pointing error to the order's direction
+    as it is now (sin, cos), its turn rate, the Δv still to deliver and the order's size, the
+    time since the point, the order's angle from the velocity (sin, cos), the radial speed, the
+    altitude, the thrust acceleration at full throttle, and the throttle."""
+    d = burn_direction(ship, planet, angle_rad)
+    error = wrap_pi(_attitude(d) - ship.attitude_rad)
+    accel = ship.current_total_thrust_n / ship.total_mass_kg if ship.total_mass_kg > 0.0 else 0.0
+    obs = np.array([
+        math.sin(error), math.cos(error),
+        ship.pitch_rate_radps / ship.max_pitch_rate_radps,
+        (ordered_mps - delivered_mps) / max(ordered_mps, DV_FLOOR_MPS),
+        ordered_mps / 1000.0,
+        t_since_point_s / 60.0,
+        math.sin(angle_rad), math.cos(angle_rad),
+        float(ship.velocity_r_fi_mps[0]) / 300.0,
+        (ship.current_alt_m - 75.0e3) / 75.0e3,
+        accel / 20.0,
+        ship.throttle / 100.0,
+    ], dtype=float)
+    return np.nan_to_num(np.clip(obs, -5.0, 5.0), nan=0.0)
+
+
+class LearnedPilot(ScriptedPilot):
+    """A policy `policy(obs) -> (u0, u1)` flies each order from its point (see above). With
+    `score`, each order is also flown by the exact executor from a copy of the same state at the
+    point, and the Flight gets the correction Δv between the two orbits and the order's score
+    (`order_score`): the training reward. `order_hook(episode, dv, angle) -> (dv, angle)`, if
+    given, changes the order the pilot and its reference fly (training perturbations)."""
+
+    def __init__(self, policy, score: bool = False, order_hook=None):
+        super().__init__()
+        self.policy, self.score, self.order_hook = policy, score, order_hook
+        self.orders = []  # per order the policy flew: (its number of decisions, its Flight)
+
+    def fly(self, episode, nu: float, dv_mps: float, angle_rad: float):
+        import copy
+        ship, planet = episode.ship, episode.planet
+        t_order = episode.t
+        if self.order_hook is not None:
+            dv_mps, angle_rad = self.order_hook(episode, dv_mps, angle_rad)
+
+        def lead(dt):
+            ship.command_pitch_rate(_rate_demand(ship, predicted_attitude(ship, planet, nu, angle_rad), dt), dt)
+
+        episode.coast_to(nu, on_step=lead)
+        if not self._alive(episode):
+            return None
+        t_point = episode.t
+        if dv_mps <= 0.0:
+            return self._record(t_order, t_point, t_point, dv_mps, 0.0, 0.0, 0.0)
+        reference = None
+        if self.score:
+            reference = copy.copy(episode)
+            reference.ship = copy.deepcopy(ship, {id(planet): planet})
+            reference.burn(dv_mps, angle_rad)
+        start = ship.dv_spent_mps
+        t_ignite, error_at_ignition, max_error, n = None, 0.0, 0.0, 0
+        steps = int(round(DECISION_S / BURN_DT_S))
+        done = False
+        while not done and self._alive(episode) and episode.t - t_point < ORDER_S_MAX:
+            ship.calculate_properties(planet=planet)
+            delivered = ship.dv_spent_mps - start
+            u = np.asarray(self.policy(observe_order(ship, planet, angle_rad, dv_mps, delivered,
+                                                     episode.t - t_point)), dtype=float)
+            n += 1
+            rate, throttle = 2.0 * float(np.clip(u[0], 0.0, 1.0)) - 1.0, float(np.clip(u[1], 0.0, 1.0))
+            for _ in range(steps):
+                remaining = dv_mps - (ship.dv_spent_mps - start)
+                if remaining <= 1.0e-6 or not self._alive(episode):
+                    done = True
+                    break
+                ship.calculate_properties(planet=planet)
+                if ship.current_total_thrust_n <= 0.0:  # tanks dry
+                    done = True
+                    break
+                accel = ship.current_total_thrust_n / ship.total_mass_kg
+                ship.throttle = 100.0 * min(throttle, remaining / (accel * BURN_DT_S))
+                if ship.throttle > 0.0 and not ship.engines_operational:  # reads False at throttle 0
+                    done = True
+                    break
+                ship.command_pitch_rate(rate, BURN_DT_S)
+                if ship.throttle > 0.0:
+                    error = abs(wrap_pi(_attitude(burn_direction(ship, planet, angle_rad)) - ship.attitude_rad))
+                    if t_ignite is None:
+                        t_ignite, error_at_ignition = episode.t, error
+                    max_error = max(max_error, error)
+                episode._step(BURN_DT_S)
+        ship.throttle = 0.0
+        flight = self._record(t_order, t_point, episode.t if t_ignite is None else t_ignite, dv_mps,
+                              ship.dv_spent_mps - start, error_at_ignition, max_error)
+        if reference is not None:
+            flight.correction_mps, score = self._compare(episode, reference)
+            flight.score = order_score(flight.correction_mps, dv_mps) if score is None else score
+        self.orders.append((n, flight))
+        return flight
+
+    @staticmethod
+    def _compare(episode, reference):
+        mu = episode.planet.gravitational_parameter
+        a, b = episode.ship, reference.ship
+        for s in (a, b):
+            s.calculate_ra_rp(planet=episode.planet)
+        bound = lambda s: (not s.crashed and np.isfinite(s.r_apoapsis) and np.isfinite(s.eccentricity)
+                           and s.eccentricity < 1.0)
+        if not bound(a):
+            return float("inf"), FAILED_SCORE
+        if not bound(b):  # the exact executor itself leaves no bound orbit: nothing to compare with
+            return float("nan"), 0.0
+        c = correction_dv_mps(mu, a.r_periapsis, a.r_apoapsis, b.r_periapsis, b.r_apoapsis)  # the pilot's orbit to exact's
+        return c, None

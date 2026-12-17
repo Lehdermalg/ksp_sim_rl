@@ -1,0 +1,184 @@
+"""The learned pilot's frame (Gate 0p, step two; #123): its loop, its score and its trainer. Each
+check is also run on a broken case where one exists (CLAUDE.md, Verification). Development seeds
+only: never Gate 0a's evaluation seeds 424242-424249."""
+
+import math
+import tempfile
+import unittest
+
+import numpy as np
+import pytest
+
+from ksp_sim.environment import Environment
+from ksp_sim.helmsman import HelmsmanEpisode, fly, scripted_order
+from ksp_sim.pilot import (CORRECTION_CAP, DV_FLOOR_MPS, PILOT_OBS_DIM, LearnedPilot, _rate_demand,
+                           correction_dv_mps, order_score)
+from ksp_sim.rl.train_pilot import PILOT_SEED_BASE, PilotConfig, episode_seed
+from tests.test_pilot import rate_violations, traced
+
+MU = 3.5316e12
+R = 600.0e3
+
+
+def episode(pilot, seed=1001):
+    env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed, progress_signal=1.0e6)
+    return HelmsmanEpisode.from_environment(env, pilot=pilot)
+
+
+def cone_policy(box, cone_deg=30.0, offset_deg=0.0, burn=True):
+    """Turn at the wheels' braking curve; full throttle within `cone_deg` of the order."""
+    def policy(obs):
+        ship = box["ep"].ship
+        err = math.atan2(obs[0], obs[1]) + math.radians(offset_deg)
+        rate = _rate_demand(ship, ship.attitude_rad + err, 0.1)
+        return np.array([(rate + 1.0) / 2.0, 1.0 if burn and abs(err) <= math.radians(cone_deg) else 0.0])
+    return policy
+
+
+def first_order(seed=1001, **kw):
+    box = {}
+    pilot = LearnedPilot(cone_policy(box, **kw), score=True)
+    ep = episode(pilot, seed)
+    box["ep"] = ep
+    ep.step(scripted_order(ep))
+    return ep, pilot.orders[0][1]
+
+
+class TestCorrection(unittest.TestCase):
+    def test_the_same_orbit_needs_nothing(self):
+        self.assertEqual(correction_dv_mps(MU, R + 70e3, R + 90e3, R + 70e3, R + 90e3), 0.0)
+
+    def test_one_apsis_is_one_burn(self):
+        """From 70 x 75 km to 75 x 75 km: one burn at the 75 km apsis, by vis-viva."""
+        v = lambda r, rp, ra: math.sqrt(MU * (2.0 / r - 2.0 / (rp + ra)))
+        expected = v(R + 75e3, R + 75e3, R + 75e3) - v(R + 75e3, R + 70e3, R + 75e3)
+        self.assertAlmostEqual(correction_dv_mps(MU, R + 70e3, R + 75e3, R + 75e3, R + 75e3), expected, places=9)
+
+    def test_each_apsis_counts(self):
+        """A broken correction that read one apsis would miss the other."""
+        self.assertGreater(correction_dv_mps(MU, R + 70e3, R + 90e3, R + 75e3, R + 90e3), 1.0)
+        self.assertGreater(correction_dv_mps(MU, R + 70e3, R + 90e3, R + 70e3, R + 80e3), 1.0)
+
+    def test_a_nearer_miss_needs_less(self):
+        c = [correction_dv_mps(MU, R + 75e3 - d, R + 75e3, R + 75e3, R + 75e3) for d in (1e3, 5e3, 20e3)]
+        self.assertLess(c[0], c[1])
+        self.assertLess(c[1], c[2])
+
+
+class TestScore(unittest.TestCase):
+    def test_exact_is_zero_and_the_cap_holds(self):
+        self.assertEqual(order_score(0.0, 300.0), 0.0)
+        self.assertEqual(order_score(1e6, 300.0), -CORRECTION_CAP)
+        self.assertAlmostEqual(order_score(30.0, 300.0), -0.1)
+        self.assertAlmostEqual(order_score(1.0, 2.0), -1.0 / DV_FLOOR_MPS)  # small orders: the floor
+
+    def test_the_hardest_order_ranks_the_pilots(self):
+        """A first order "now" from radially up (446 m/s, seed 1001): the 30 degree script beats
+        turn-first, which beats igniting at once; a burn the wrong way is a clear failure. A broken
+        score that compared the Δv delivered, not the orbits, would give every one of them 0."""
+        scores = {name: first_order(**kw)[1].score for name, kw in (
+            ("30", dict(cone_deg=30.0)), ("1", dict(cone_deg=1.0)), ("at once", dict(cone_deg=180.0)),
+            ("wrong way", dict(cone_deg=30.0, offset_deg=180.0)))}
+        self.assertLess(scores["30"], 0.0)
+        self.assertGreater(scores["30"], scores["1"])
+        self.assertGreater(scores["1"], scores["at once"])
+        self.assertLess(scores["wrong way"], -1.5)
+
+    def test_a_pilot_that_never_burns_scores_the_whole_order(self):
+        ep, f = first_order(burn=False)
+        self.assertEqual(f.delivered_mps, 0.0)
+        self.assertAlmostEqual(f.score, -1.0, delta=0.01)
+        self.assertAlmostEqual(f.t_ignite_s - f.t_arrive_s, 120.0, delta=0.6)  # ended by ORDER_S_MAX
+
+
+class TestTheLoop(unittest.TestCase):
+    def test_random_decisions_respect_the_turn_rate(self):
+        rng = np.random.default_rng(3)
+        pilot = LearnedPilot(lambda obs: rng.uniform(0.0, 1.0, 2))
+        ep = episode(pilot, 1002)
+        trace = traced(ep)
+        fly(ep, scripted_order)
+        self.assertEqual(rate_violations(trace, ep.ship), 0)
+        self.assertGreater(len(pilot.orders), 0)
+
+    def test_the_burn_ends_at_the_ordered_delta_v(self):
+        ep, f = first_order()
+        self.assertAlmostEqual(f.delivered_mps, f.ordered_mps, delta=0.01)
+
+    def test_a_backwards_burn_counts_in_full(self):
+        ep, f = first_order(offset_deg=180.0)
+        self.assertAlmostEqual(f.delivered_mps, f.ordered_mps, delta=0.01)
+        self.assertAlmostEqual(ep.burns[0][2], f.delivered_mps, places=9)
+
+    def test_the_observation(self):
+        box = {}
+        seen = []
+        policy = cone_policy(box)
+        pilot = LearnedPilot(lambda obs: (seen.append(obs), policy(obs))[1])
+        ep = episode(pilot)
+        box["ep"] = ep
+        ep.step(scripted_order(ep))
+        self.assertEqual(seen[0].shape, (PILOT_OBS_DIM,))
+        self.assertAlmostEqual(math.degrees(math.atan2(seen[0][0], seen[0][1])), 90.0, delta=1.0)  # radially up
+        self.assertAlmostEqual(seen[0][3], 1.0)   # nothing delivered yet
+        self.assertLess(seen[-1][3], 0.01)        # nearly all delivered at the last decision
+
+    def test_the_order_hook_changes_both_sides(self):
+        box = {}
+        pilot = LearnedPilot(cone_policy(box), score=True, order_hook=lambda e, dv, a: (dv / 2.0, a))
+        ep = episode(pilot)
+        box["ep"] = ep
+        ordered = None
+        from ksp_sim.helmsman import decode
+        ordered = decode(scripted_order(ep)).dv_mps
+        ep.step(scripted_order(ep))
+        f = pilot.orders[0][1]
+        self.assertAlmostEqual(f.ordered_mps, ordered / 2.0, places=9)
+        self.assertAlmostEqual(f.delivered_mps, ordered / 2.0, delta=0.01)
+        self.assertGreater(f.score, -0.2)  # compared with the exact executor flying the same half order
+
+
+class TestTrainingSeeds(unittest.TestCase):
+    def test_disjoint_from_every_other_set(self):
+        for seed in (1, 9):
+            for epoch in (0, 999):
+                for k in (0, 999):
+                    s = episode_seed(PilotConfig(seed=seed, scripted_share=1.0), epoch, k)
+                    self.assertGreaterEqual(s, PILOT_SEED_BASE)
+                    self.assertFalse(424242 <= s <= 424249 or s < 1.1e6 or 2.0e6 <= s < 2.2e6 or s >= 1e8)
+
+    def test_learned_helmsmen_are_needed_unless_all_orders_are_scripted(self):
+        with self.assertRaises(ValueError):
+            PilotConfig(scripted_share=0.5)
+        PilotConfig(scripted_share=1.0)
+
+
+@pytest.mark.tf  # imports TensorFlow; CI runs this in the rl job
+class TestTrainer(unittest.TestCase):
+    def test_the_numpy_policy_is_the_model(self):
+        from ksp_sim.rl import model as rl_model
+        from ksp_sim.rl.train_pilot import numpy_policy
+        model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=16, layers=2, action_dim=2)
+        obs = np.random.default_rng(0).uniform(-1, 1, (5, PILOT_OBS_DIM)).astype(np.float32)
+        mu, value = model(obs)
+        f = numpy_policy(model.get_weights())
+        for i in range(5):
+            m, v = f(obs[i])
+            np.testing.assert_allclose(m, np.asarray(mu)[i], atol=1e-5)
+            self.assertAlmostEqual(v, float(np.asarray(value)[i, 0]), places=4)
+
+    def test_two_epochs_run(self):
+        import csv
+        import os
+        from ksp_sim.rl.train_pilot import train
+        with tempfile.TemporaryDirectory() as d:
+            row = train(PilotConfig(scripted_share=1.0, epochs=2, episodes_per_epoch=2, hidden=16), d,
+                        log=lambda *a: None)
+            rows = list(csv.DictReader(open(os.path.join(d, "metrics.csv"))))
+            self.assertEqual(len(rows), 2)
+            self.assertGreater(row["orders"], 0)
+            self.assertLessEqual(row["mean_score"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
