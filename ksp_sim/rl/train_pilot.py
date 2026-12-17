@@ -59,8 +59,8 @@ class PilotConfig:
     order_p: float = 0.5          # share of orders perturbed
     dv_factor: float = 1.25       # an order's Δv x exp(U(-ln f, ln f))
     angle_deg: float = 10.0       # an order's angle + U(-a, a)
-    epochs: int = 200
-    episodes_per_epoch: int = 16
+    epochs: int = 300
+    episodes_per_epoch: int = 32
     seed: int = 1
     sigma: float = 0.1
     sigma_final: float | None = 0.02
