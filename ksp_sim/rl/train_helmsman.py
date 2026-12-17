@@ -161,13 +161,14 @@ def start_kwargs(start: str) -> dict:
 def new_episode(start: str, seed: int, reward: str = "k10", dv_encoding: str = "linear",
                 decisions_max: int = DECISIONS_MAX, done_output: bool = False,
                 coast: str = "verlet", observe_clock: bool = False,
-                direction_encoding: str = "angle", intents: bool = False) -> HelmsmanEpisode:
+                direction_encoding: str = "angle", intents: bool = False, pilot=None) -> HelmsmanEpisode:
     env = Environment(model=None, reinforcement_learning=False, dt=1.0, max_steps=1, seed=seed,
                       **start_kwargs(start))
     return HelmsmanEpisode.from_environment(env, reward=reward, dv_encoding=dv_encoding,
                                             decisions_max=decisions_max, done_output=done_output,
                                             coast=coast, observe_clock=observe_clock,
-                                            direction_encoding=direction_encoding, intents=intents)
+                                            direction_encoding=direction_encoding, intents=intents,
+                                            pilot=pilot)
 
 
 def policy_forward(model, obs):

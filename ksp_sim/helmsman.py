@@ -7,12 +7,16 @@ Layers (#59; ROADMAP *Layers the end state needs*):
     helmsman  = Guidance -> Control hand-over: which burns, where, how much, which way
     pilot     = Control: throttle and attitude now
 
-This module has no pilot yet. An ordered burn is executed exactly: the vehicle points in the
-ordered direction at once, with no rotation, holds that inertial attitude, and burns at full
-throttle until the ordered delta-v is delivered (the last step throttled down to hit it). A
-pilot flying the same order would have to turn first; this is the idealised version, so the
-helmsman gets exactly what it asks for. Coasts between burns, and the burns themselves, use
-the simulator's own integrator, drag included.
+By default an ordered burn is executed exactly: the vehicle points in the ordered direction at
+once, with no rotation, holds that inertial attitude, and burns at full throttle until the
+ordered delta-v is delivered (the last step throttled down to hit it). This is the idealised
+version, so the helmsman gets exactly what it asks for. Coasts between burns, and the burns
+themselves, use the simulator's own integrator, drag included.
+
+With a `pilot` (Gate 0p, #119; `ksp_sim/pilot.py`) the order is flown by it instead: it turns at
+the vehicle's own rate, as a pilot must, and sets the throttle. The order itself, the coast to
+its point and everything the helmsman sees are unchanged. Without one (`pilot=None`, the
+default) nothing here differs from the exact executor above.
 
 An episode is at most `decisions_max` decisions (default `DECISIONS_MAX`); the observation
 gives the share of them still left. Each decision is three numbers in (0, 1):
@@ -328,6 +332,12 @@ def _true_anomaly_any_e(r, v, e_vec, e: float) -> float:
 def burn_direction(ship, planet, angle_rad: float) -> np.ndarray:
     """Unit vector `angle_rad` from the velocity, positive towards the radially-out side."""
     r, v = relative_state(ship, planet)
+    return direction_from(r, v, angle_rad)
+
+
+def direction_from(r, v, angle_rad: float) -> np.ndarray:
+    """`burn_direction` for the state (r, v) relative to the planet: a pilot uses it for a state
+    it predicts."""
     v_hat = v / norm2(v)
     n_hat = np.array([-v_hat[1], v_hat[0]])
     if n_hat @ r < 0.0:
@@ -342,7 +352,7 @@ class HelmsmanEpisode:
     def __init__(self, ship, planet, target_alt_m: float = 75.0e3, decisions_max: int = DECISIONS_MAX,
                  episode_s: float = EPISODE_S, reward: str = "k10", dv_encoding: str = "linear",
                  done_output: bool = False, coast: str = "verlet", observe_clock: bool = False,
-                 direction_encoding: str = "angle", intents: bool = False):
+                 direction_encoding: str = "angle", intents: bool = False, pilot=None):
         if reward not in REWARDS:
             raise ValueError(f"reward must be one of {REWARDS}, not {reward!r}")
         if dv_encoding not in DV_ENCODINGS:
@@ -350,6 +360,9 @@ class HelmsmanEpisode:
         if coast not in COASTS:
             raise ValueError(f"coast must be one of {COASTS}, not {coast!r}")
         _check_direction(direction_encoding, done_output, intents)
+        if pilot is not None and coast != "verlet":
+            # A Kepler leg jumps from one state to another, and a turn needs every step between.
+            raise ValueError(f"a pilot needs coast 'verlet', not {coast!r}")
         if int(decisions_max) != decisions_max or decisions_max < 1:
             raise ValueError(f"decisions_max must be a whole number >= 1, not {decisions_max!r}")
         self.ship, self.planet = ship, planet
@@ -362,6 +375,7 @@ class HelmsmanEpisode:
         self.observe_clock = bool(observe_clock)
         self.direction_encoding = direction_encoding
         self.intents = bool(intents)
+        self.pilot = pilot  # None: the exact executor (`burn`); otherwise it flies every order
         self.intent_log = []  # with intents: each decision's choice, "done" included
         self.episode_s = episode_s
         self.t = 0.0
@@ -416,9 +430,10 @@ class HelmsmanEpisode:
         self.ship.make_force_iteration(dt=dt, planet=self.planet)
         self.t += dt
 
-    def coast_to(self, nu_target: float):
+    def coast_to(self, nu_target: float, on_step=None):
         """Engine off until the vehicle passes true anomaly `nu_target`, crashes, or the episode
-        ends. Returns at once if the true anomaly is undefined or the orbit is not bound."""
+        ends. Returns at once if the true anomaly is undefined or the orbit is not bound.
+        `on_step(dt)`, if given, runs before every Verlet step of the coast: a pilot turns there."""
         self.ship.throttle = 0.0
         two_pi = 2.0 * math.pi
         nu = true_anomaly(self.ship, self.planet)
@@ -438,6 +453,8 @@ class HelmsmanEpisode:
                         return
                     to_go = (nu_target - nu) % two_pi
                     continue
+            if on_step is not None:
+                on_step(COAST_DT_S)
             self._step(COAST_DT_S)
             nu = true_anomaly(self.ship, self.planet)
             if not np.isfinite(nu):
@@ -540,11 +557,16 @@ class HelmsmanEpisode:
             nu = order.true_anomaly_rad
             if order.intent != "free":  # the named apsis: now if within NOW_TOL_RAD of it
                 nu = _now_or(self.ship, self.planet, nu, NOW_TOL_RAD)
-            self.coast_to(nu)
-            if not self.ship.crashed and self.t < self.episode_s:
-                t0 = self.t
-                delivered = self.burn(order.dv_mps, order.angle_rad)
-                self.burns.append((t0, order.dv_mps, delivered))
+            if self.pilot is None:
+                self.coast_to(nu)
+                if not self.ship.crashed and self.t < self.episode_s:
+                    t0 = self.t
+                    delivered = self.burn(order.dv_mps, order.angle_rad)
+                    self.burns.append((t0, order.dv_mps, delivered))
+            else:  # it coasts there itself; None if the burn never started (a crash, or the clock)
+                flown = self.pilot.fly(self, nu, order.dv_mps, order.angle_rad)
+                if flown is not None:
+                    self.burns.append((flown.t_ignite_s, order.dv_mps, flown.delivered_mps))
         if order.done or self.decisions >= self.decisions_max or self.ship.crashed \
                 or self.t >= self.episode_s:
             self.ended_by = ("done" if order.done else "crash" if self.ship.crashed
