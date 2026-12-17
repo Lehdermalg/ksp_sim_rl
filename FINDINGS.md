@@ -48,6 +48,8 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 **The scripted bars** on the same evaluation:
 - the scripted pilot, 8/8 on target (C2 link 8);
 - the scripted helmsman over the exact executor, 8/8 (C5 link 1).
+- the scripted helmsman over a scripted pilot that turns, 8/8, Δv +9.9 % in total and at most
+  +16.3 % per episode against the exact executor, which sets Gate 0p's X = 17 % (C5 link 20).
 
 | scored | arm | chain · link | commit | seeds | stable | on target | predictions held |
 |---|---|---|---|---|---|---|---|
@@ -208,8 +210,10 @@ L5–L8; the other lessons sit in the chains they came from.
   2026-12-16 (C5 link 10; ROADMAP). The clock in the
   observation (#91) stays parked. Arms train with `--coast kepler`, each cross-checked with
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
-  disagree (the owner, 2026-12-14; C5, Open). Then a pilot that turns, flying the helmsman's
-  orders (Gate 0p, #63).
+  disagree (the owner, 2026-12-14; C5, Open). Gate 0p is next (the owner, 2026-12-16): its
+  scripted pilot that turns flies Gate 0a's orders 8/8 and sets X = 17 %, on every episode on
+  target on both sides (link 20; the owner's choices, C5, Open, Decided). The learned pilot's
+  plan is a separate PR.
 
 ## Index: one line per link
 ### C1 index
@@ -274,6 +278,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [17](findings/C5.md#c5-17) | scored, 10/11 held | Link 16's arm with a logarithmic Δv scale (`--dv-encoding log`, #112's branch at `489fadd`), `kepler`, 8 seeds: Gate 0a 43 against 16 of 64 and early stops 15 against 45, both meaningful, so by the rule it works; needs lowering 319 against 45 of 768, inconclusive, 4 seeds of 8 at ≥ 32/96 (the most of any arm, in context). "Done" stayed at 4–9 % of training decisions at epochs 25–34 (link 16: 43–50 %); early training crashed more (34–55 of 64 at epoch 15). Gate 0a stays below link 15's 53, so Best is unchanged. The tripwire is quiet. |
 | [18](findings/C5.md#c5-18) | scored, 6/12 held | Link 16's arm with potential-based shaping (`--shaping potential`, #113's branch at `e72fcc1`, closed unmerged), `kepler`, 8 seeds: Gate 0a 13 against 16 of 64 and early stops 50 against 45, both not meaningful, so by the rule no effect; needs lowering 22 against 45 of 768, not meaningful, 1 seed of 8 reaching the region. "Done" still took 41–49 % of training decisions at epochs 25–34 (link 16: 43–50 %). With link 17, the data fit link 16's reading that the early stop is the bet, not slow credit (one arm each, not a proof). The tripwire is quiet. |
 | [19](findings/C5.md#c5-19) | scored, 11/15 held | Link 17's arm with potential-based shaping as well (`--dv-encoding log --shaping potential`, #116's branch at `6474725`, closed unmerged), `kepler`, 8 seeds: Gate 0a 33 against 43 of 64, inconclusive; early stops 24 against 15 and needs lowering 230 against 319 of 768, not meaningful, so by #116's rule inconclusive against L. The owner's interaction I_i = (C_i − L_i) − (S_i − int_i) detects no departure from additivity: early stops and needs lowering additive, Gate 0a inconclusive (mean −0.875, SE 0.67), on one seed set. Seed 6 never learned to fly (26–47 of 64 training crashes at epochs 100–299) and stays in the score. The tripwire is quiet. |
+| [20](findings/C5.md#c5-20) | scored, 9/10 held | Gate 0p, step one (#120): a scripted pilot that turns (5°/s cap, wheels 0.348°/s² from the simulator's defaults; turn first, ignite within 1°, radially-up start, the owner's choices) flies the scripted helmsman's orders on Gate 0a's evaluation 8/8 on target, Δv 1423.6 against the exact executor's 1295.7 (+9.9 %), median 75.1 against 74.2, decisions 27 against 23; 8 episodes, deterministic. Nearly all of it is the first burn's 27.5–32.3 s wait for the turn; later orders ignite on time. X = 17 % (every episode on target on both sides, the owner's form), set by 424242 alone (+16.3 %; the next +11.0 %). |
 
 ## Lessons
 | lesson | from | one line |
