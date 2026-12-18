@@ -11,8 +11,9 @@ import pytest
 
 from ksp_sim.environment import Environment
 from ksp_sim.helmsman import HelmsmanEpisode, fly, scripted_order
-from ksp_sim.pilot import (CORRECTION_CAP, DV_FLOOR_MPS, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot,
-                           _rate_demand, correction_dv_mps, order_score, throttle_fraction)
+from ksp_sim.pilot import (CORRECTION_CAP, DV_FLOOR_MPS, ORDER_ENCODINGS, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot,
+                           _rate_demand, correction_dv_mps, observe_order, order_score, order_size_obs,
+                           throttle_fraction)
 from ksp_sim.rl.train_pilot import PILOT_SEED_BASE, PilotConfig, episode_seed
 from tests.test_pilot import rate_violations, traced
 
@@ -177,6 +178,65 @@ class TestThrottleMap(unittest.TestCase):
         self.assertEqual(PilotConfig(scripted_share=1.0).throttle_map, "linear")
 
 
+class TestOrderEncoding(unittest.TestCase):
+    """#127: "log" puts the order's size on the helmsman's log scale; "linear" stays order / 1000."""
+
+    def test_linear_is_order_over_1000(self):
+        for dv in (0.0, 35.5, 405.5, 1000.0, 1250.0):
+            self.assertEqual(order_size_obs(dv, "linear"), dv / 1000.0)
+        self.assertEqual(order_size_obs(35.5), 0.0355)
+
+    def test_log_is_the_helmsmans_scale(self):
+        from ksp_sim.helmsman import _x_log
+        for dv in (0.0, 1.0, 10.0, 35.5, 405.5, 1000.0, 1250.0):
+            self.assertAlmostEqual(order_size_obs(dv, "log"), _x_log(dv), places=12)
+        self.assertEqual(order_size_obs(0.0, "log"), 0.0)
+        self.assertAlmostEqual(order_size_obs(1000.0, "log"), 1.0, places=12)
+        self.assertAlmostEqual(order_size_obs(35.5, "log"), math.log(36.5) / math.log(1001.0), places=12)
+        self.assertEqual(order_size_obs(-3.0, "log"), 0.0)
+
+    def test_it_replaces_one_entry_and_nothing_else(self):
+        """The two encodings' observations differ in the order-size entry (index 4) alone."""
+        pilot = LearnedPilot(lambda obs: (0.5, 0.5))
+        ep = episode(pilot)
+        ep.ship.calculate_properties(planet=ep.planet)
+        a = observe_order(ep.ship, ep.planet, 0.3, 35.5, 2.0, 4.0)
+        b = observe_order(ep.ship, ep.planet, 0.3, 35.5, 2.0, 4.0, "log")
+        self.assertEqual(a.shape, (PILOT_OBS_DIM,))
+        self.assertEqual(b.shape, (PILOT_OBS_DIM,))
+        np.testing.assert_array_equal(np.delete(a, 4), np.delete(b, 4))
+        self.assertEqual(a[4], 0.0355)
+        self.assertAlmostEqual(b[4], order_size_obs(35.5, "log"), places=12)
+
+    def test_the_pilot_observes_with_its_encoding(self):
+        for encoding in ORDER_ENCODINGS:
+            seen = []
+
+            def policy(obs):
+                seen.append(float(obs[4]))
+                return np.array([0.5, 0.45])
+            pilot = LearnedPilot(policy, throttle_map="off-half", order_encoding=encoding)
+            ep = episode(pilot)
+            ep.step(scripted_order(ep))
+            self.assertTrue(seen)
+            ordered = pilot.orders[0][1].ordered_mps
+            self.assertGreater(ordered, 1.0)
+            self.assertAlmostEqual(seen[0], order_size_obs(ordered, encoding), places=12)
+
+    def test_an_unknown_encoding_is_refused(self):
+        with self.assertRaises(ValueError):
+            order_size_obs(35.5, "sqrt")
+        with self.assertRaises(ValueError):
+            LearnedPilot(lambda obs: (0.5, 0.5), order_encoding="sqrt")
+        with self.assertRaises(ValueError):
+            PilotConfig(scripted_share=1.0, order_encoding="sqrt")
+        self.assertEqual(ORDER_ENCODINGS, ("linear", "log"))
+
+    def test_the_default_is_linear(self):
+        self.assertEqual(LearnedPilot(lambda obs: (0.5, 0.5)).order_encoding, "linear")
+        self.assertEqual(PilotConfig(scripted_share=1.0).order_encoding, "linear")
+
+
 class TestTrainingSeeds(unittest.TestCase):
     def test_disjoint_from_every_other_set(self):
         for seed in (1, 9):
@@ -239,6 +299,31 @@ class TestTrainer(unittest.TestCase):
             del cfg["throttle_map"]
             json.dump(cfg, open(os.path.join(d, "config.json"), "w"))
             self.assertEqual(pilot_gate0p.learned(d)().throttle_map, "linear")
+
+    def test_the_order_encoding_travels_from_the_command_line_to_the_gate_tool(self):
+        """`--order-encoding log` is written to config.json, and the gate tool's loader flies the
+        run with it; a config.json without the key (runs before #127) loads as "linear"."""
+        import json
+        import os
+        import sys
+        from ksp_sim.rl.train_pilot import main
+        sys.path.insert(0, "tools")
+        try:
+            import pilot_gate0p
+        finally:
+            sys.path.remove("tools")
+        with tempfile.TemporaryDirectory() as d:
+            main(["--run-dir", d, "--scripted-share", "1.0", "--epochs", "1", "--episodes-per-epoch", "1",
+                  "--hidden", "16", "--throttle-map", "off-half", "--order-encoding", "log", "--no-eval"])
+            cfg = json.load(open(os.path.join(d, "config.json")))
+            self.assertEqual(cfg["order_encoding"], "log")
+            pilot = pilot_gate0p.learned(d)()
+            self.assertEqual((pilot.order_encoding, pilot.throttle_map), ("log", "off-half"))
+            del cfg["order_encoding"]
+            json.dump(cfg, open(os.path.join(d, "config.json"), "w"))
+            self.assertEqual(pilot_gate0p.learned(d)().order_encoding, "linear")
+        with self.assertRaises(SystemExit):
+            main(["--run-dir", "unused", "--order-encoding", "sqrt"])
 
 
 if __name__ == "__main__":

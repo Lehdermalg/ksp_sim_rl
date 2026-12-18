@@ -35,8 +35,8 @@ import numpy as np
 
 from ksp_sim import kepler
 from ksp_sim.baselines import pitch_rate_towards
-from ksp_sim.helmsman import (BURN_DT_S, E_MIN, burn_direction, direction_from, eccentricity_vector,
-                              relative_state, true_anomaly)
+from ksp_sim.helmsman import (BURN_DT_S, DV_LOG_D0_MPS, DV_MAX_MPS, E_MIN, burn_direction, direction_from,
+                              eccentricity_vector, relative_state, true_anomaly)
 from ksp_sim.mathutil import wrap_pi
 
 IGNITION_CONE_RAD = math.radians(1.0)
@@ -168,6 +168,12 @@ FAILED_SCORE = -CORRECTION_CAP  # a crash, or an orbit that is not bound, during
 # a mean action never reaches zero throttle. "off-half": 100 clip(2 u1 - 1, 0, 1), so the lower
 # half of u1 is engine off: zero throttle is a region of the action space, not its edge.
 THROTTLE_MAPS = ("linear", "off-half")
+# How the order's size enters the observation (#127). "linear": order / 1000 m/s, links 21-22's,
+# so every small order sits in a sliver of the input (10-60 m/s is 0.01-0.06). "log": the
+# helmsman's log scale (#110), ln(1 + order / DV_LOG_D0_MPS) / ln(1 + DV_MAX_MPS / DV_LOG_D0_MPS),
+# 0 at 0 and 1 at 1000 m/s: 10-60 m/s is 0.35-0.60. It replaces the linear entry in place, so the
+# observation keeps PILOT_OBS_DIM and a seed's initial weights are the same under both.
+ORDER_ENCODINGS = ("linear", "log")
 
 
 def throttle_fraction(u1: float, mapping: str = "linear") -> float:
@@ -178,6 +184,15 @@ def throttle_fraction(u1: float, mapping: str = "linear") -> float:
     if mapping == "off-half":
         return float(np.clip(2.0 * u - 1.0, 0.0, 1.0))
     raise ValueError(f"throttle mapping must be one of {THROTTLE_MAPS}, not {mapping!r}")
+
+
+def order_size_obs(ordered_mps: float, encoding: str = "linear") -> float:
+    """The order's size as the observation carries it (`ORDER_ENCODINGS`)."""
+    if encoding == "linear":
+        return ordered_mps / 1000.0
+    if encoding == "log":
+        return math.log1p(max(ordered_mps, 0.0) / DV_LOG_D0_MPS) / math.log1p(DV_MAX_MPS / DV_LOG_D0_MPS)
+    raise ValueError(f"order encoding must be one of {ORDER_ENCODINGS}, not {encoding!r}")
 
 
 def _speed(mu: float, r: float, rp: float, ra: float) -> float:
@@ -206,11 +221,12 @@ def order_score(correction_mps: float, ordered_mps: float) -> float:
 
 
 def observe_order(ship, planet, angle_rad: float, ordered_mps: float, delivered_mps: float,
-                  t_since_point_s: float) -> np.ndarray:
+                  t_since_point_s: float, order_encoding: str = "linear") -> np.ndarray:
     """What the learned pilot sees each decision: the pointing error to the order's direction
     as it is now (sin, cos), its turn rate, the Δv still to deliver and the order's size, the
     time since the point, the order's angle from the velocity (sin, cos), the radial speed, the
-    altitude, the thrust acceleration at full throttle, and the throttle."""
+    altitude, the thrust acceleration at full throttle, and the throttle. The order's size is
+    encoded by `order_encoding` (`ORDER_ENCODINGS`)."""
     d = burn_direction(ship, planet, angle_rad)
     error = wrap_pi(_attitude(d) - ship.attitude_rad)
     accel = ship.current_total_thrust_n / ship.total_mass_kg if ship.total_mass_kg > 0.0 else 0.0
@@ -218,7 +234,7 @@ def observe_order(ship, planet, angle_rad: float, ordered_mps: float, delivered_
         math.sin(error), math.cos(error),
         ship.pitch_rate_radps / ship.max_pitch_rate_radps,
         (ordered_mps - delivered_mps) / max(ordered_mps, DV_FLOOR_MPS),
-        ordered_mps / 1000.0,
+        order_size_obs(ordered_mps, order_encoding),
         t_since_point_s / 60.0,
         math.sin(angle_rad), math.cos(angle_rad),
         float(ship.velocity_r_fi_mps[0]) / 300.0,
@@ -235,14 +251,18 @@ class LearnedPilot(ScriptedPilot):
     point, and the Flight gets the correction Δv between the two orbits and the order's score
     (`order_score`): the training reward. `order_hook(episode, dv, angle) -> (dv, angle)`, if
     given, changes the order the pilot and its reference fly (training perturbations).
-    `throttle_map` is how u1 sets the throttle (`THROTTLE_MAPS`)."""
+    `throttle_map` is how u1 sets the throttle (`THROTTLE_MAPS`); `order_encoding` is how the
+    order's size enters the observation (`ORDER_ENCODINGS`)."""
 
-    def __init__(self, policy, score: bool = False, order_hook=None, throttle_map: str = "linear"):
+    def __init__(self, policy, score: bool = False, order_hook=None, throttle_map: str = "linear",
+                 order_encoding: str = "linear"):
         super().__init__()
         if throttle_map not in THROTTLE_MAPS:
             raise ValueError(f"throttle_map must be one of {THROTTLE_MAPS}, not {throttle_map!r}")
+        if order_encoding not in ORDER_ENCODINGS:
+            raise ValueError(f"order_encoding must be one of {ORDER_ENCODINGS}, not {order_encoding!r}")
         self.policy, self.score, self.order_hook = policy, score, order_hook
-        self.throttle_map = throttle_map
+        self.throttle_map, self.order_encoding = throttle_map, order_encoding
         self.orders = []  # per order the policy flew: (its number of decisions, its Flight)
 
     def fly(self, episode, nu: float, dv_mps: float, angle_rad: float):
@@ -274,7 +294,7 @@ class LearnedPilot(ScriptedPilot):
             ship.calculate_properties(planet=planet)
             delivered = ship.dv_spent_mps - start
             u = np.asarray(self.policy(observe_order(ship, planet, angle_rad, dv_mps, delivered,
-                                                     episode.t - t_point)), dtype=float)
+                                                     episode.t - t_point, self.order_encoding)), dtype=float)
             n += 1
             rate = 2.0 * float(np.clip(u[0], 0.0, 1.0)) - 1.0
             throttle = throttle_fraction(u[1], self.throttle_map)
