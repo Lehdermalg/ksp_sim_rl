@@ -160,10 +160,24 @@ class ScriptedPilot:
 DECISION_S = 0.5
 ORDER_S_MAX = 120.0  # from the order's point: an order not delivered by then ends where it is
 PILOT_OBS_DIM = 12
-PILOT_ACTION_DIM = 2  # (u0, u1) in (0, 1): rate demand 2 u0 - 1, throttle 100 u1
+PILOT_ACTION_DIM = 2  # (u0, u1) in (0, 1): rate demand 2 u0 - 1, throttle by `throttle_fraction`
 CORRECTION_CAP = 2.0  # the order's score is -min(correction / max(ordered, DV_FLOOR), cap)
 DV_FLOOR_MPS = 10.0
 FAILED_SCORE = -CORRECTION_CAP  # a crash, or an orbit that is not bound, during the order
+# How u1 sets the throttle (#125). "linear": 100 u1, link 21's. Its policy head is a sigmoid, so
+# a mean action never reaches zero throttle. "off-half": 100 clip(2 u1 - 1, 0, 1), so the lower
+# half of u1 is engine off: zero throttle is a region of the action space, not its edge.
+THROTTLE_MAPS = ("linear", "off-half")
+
+
+def throttle_fraction(u1: float, mapping: str = "linear") -> float:
+    """The throttle, as a fraction of full, for the action u1 (clipped into [0, 1])."""
+    u = float(np.clip(u1, 0.0, 1.0))
+    if mapping == "linear":
+        return u
+    if mapping == "off-half":
+        return float(np.clip(2.0 * u - 1.0, 0.0, 1.0))
+    raise ValueError(f"throttle mapping must be one of {THROTTLE_MAPS}, not {mapping!r}")
 
 
 def _speed(mu: float, r: float, rp: float, ra: float) -> float:
@@ -220,11 +234,15 @@ class LearnedPilot(ScriptedPilot):
     `score`, each order is also flown by the exact executor from a copy of the same state at the
     point, and the Flight gets the correction Δv between the two orbits and the order's score
     (`order_score`): the training reward. `order_hook(episode, dv, angle) -> (dv, angle)`, if
-    given, changes the order the pilot and its reference fly (training perturbations)."""
+    given, changes the order the pilot and its reference fly (training perturbations).
+    `throttle_map` is how u1 sets the throttle (`THROTTLE_MAPS`)."""
 
-    def __init__(self, policy, score: bool = False, order_hook=None):
+    def __init__(self, policy, score: bool = False, order_hook=None, throttle_map: str = "linear"):
         super().__init__()
+        if throttle_map not in THROTTLE_MAPS:
+            raise ValueError(f"throttle_map must be one of {THROTTLE_MAPS}, not {throttle_map!r}")
         self.policy, self.score, self.order_hook = policy, score, order_hook
+        self.throttle_map = throttle_map
         self.orders = []  # per order the policy flew: (its number of decisions, its Flight)
 
     def fly(self, episode, nu: float, dv_mps: float, angle_rad: float):
@@ -258,7 +276,8 @@ class LearnedPilot(ScriptedPilot):
             u = np.asarray(self.policy(observe_order(ship, planet, angle_rad, dv_mps, delivered,
                                                      episode.t - t_point)), dtype=float)
             n += 1
-            rate, throttle = 2.0 * float(np.clip(u[0], 0.0, 1.0)) - 1.0, float(np.clip(u[1], 0.0, 1.0))
+            rate = 2.0 * float(np.clip(u[0], 0.0, 1.0)) - 1.0
+            throttle = throttle_fraction(u[1], self.throttle_map)
             for _ in range(steps):
                 remaining = dv_mps - (ship.dv_spent_mps - start)
                 if remaining <= 1.0e-6 or not self._alive(episode):

@@ -11,8 +11,8 @@ import pytest
 
 from ksp_sim.environment import Environment
 from ksp_sim.helmsman import HelmsmanEpisode, fly, scripted_order
-from ksp_sim.pilot import (CORRECTION_CAP, DV_FLOOR_MPS, PILOT_OBS_DIM, LearnedPilot, _rate_demand,
-                           correction_dv_mps, order_score)
+from ksp_sim.pilot import (CORRECTION_CAP, DV_FLOOR_MPS, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot,
+                           _rate_demand, correction_dv_mps, order_score, throttle_fraction)
 from ksp_sim.rl.train_pilot import PILOT_SEED_BASE, PilotConfig, episode_seed
 from tests.test_pilot import rate_violations, traced
 
@@ -138,6 +138,45 @@ class TestTheLoop(unittest.TestCase):
         self.assertGreater(f.score, -0.2)  # compared with the exact executor flying the same half order
 
 
+class TestThrottleMap(unittest.TestCase):
+    """#125: "off-half" makes the lower half of u1 engine off; "linear" stays link 21's."""
+
+    def test_linear_is_u1(self):
+        for u in (0.0, 0.04, 0.3, 0.5, 1.0):
+            self.assertEqual(throttle_fraction(u, "linear"), u)
+        self.assertEqual(throttle_fraction(-0.2), 0.0)
+        self.assertEqual(throttle_fraction(1.3), 1.0)
+
+    def test_off_half(self):
+        for u, t in ((0.0, 0.0), (0.3, 0.0), (0.5, 0.0), (0.6, 0.2), (0.75, 0.5), (1.0, 1.0), (1.4, 1.0), (-1.0, 0.0)):
+            self.assertAlmostEqual(throttle_fraction(u, "off-half"), t, places=12)
+
+    def test_an_unknown_mapping_is_refused(self):
+        with self.assertRaises(ValueError):
+            throttle_fraction(0.5, "square")
+        with self.assertRaises(ValueError):
+            LearnedPilot(lambda obs: (0.5, 0.5), throttle_map="square")
+        with self.assertRaises(ValueError):
+            PilotConfig(scripted_share=1.0, throttle_map="square")
+        self.assertEqual(THROTTLE_MAPS, ("linear", "off-half"))
+
+    def test_a_mean_action_below_half_holds_the_engine_off(self):
+        """u1 = 0.45 burns under "linear" (45 %) and burns nothing under "off-half": the order runs
+        to its time limit undelivered, and the pilot only turns."""
+        delivered = {}
+        for mapping in THROTTLE_MAPS:
+            pilot = LearnedPilot(lambda obs: np.array([0.5, 0.45]), score=True, throttle_map=mapping)
+            ep = episode(pilot)
+            ep.step(scripted_order(ep))
+            delivered[mapping] = pilot.orders[0][1].delivered_mps
+        self.assertGreater(delivered["linear"], 1.0)
+        self.assertEqual(delivered["off-half"], 0.0)
+
+    def test_the_default_is_linear(self):
+        self.assertEqual(LearnedPilot(lambda obs: (0.5, 0.5)).throttle_map, "linear")
+        self.assertEqual(PilotConfig(scripted_share=1.0).throttle_map, "linear")
+
+
 class TestTrainingSeeds(unittest.TestCase):
     def test_disjoint_from_every_other_set(self):
         for seed in (1, 9):
@@ -178,6 +217,28 @@ class TestTrainer(unittest.TestCase):
             self.assertEqual(len(rows), 2)
             self.assertGreater(row["orders"], 0)
             self.assertLessEqual(row["mean_score"], 0.0)
+
+    def test_the_mapping_travels_from_the_command_line_to_the_gate_tool(self):
+        """`--throttle-map off-half` is written to config.json, and the gate tool's loader flies
+        the run with it; a config.json without the key (runs before #125) loads as "linear"."""
+        import json
+        import os
+        import sys
+        from ksp_sim.rl.train_pilot import main
+        sys.path.insert(0, "tools")
+        try:
+            import pilot_gate0p
+        finally:
+            sys.path.remove("tools")
+        with tempfile.TemporaryDirectory() as d:
+            main(["--run-dir", d, "--scripted-share", "1.0", "--epochs", "1", "--episodes-per-epoch", "1",
+                  "--hidden", "16", "--throttle-map", "off-half", "--no-eval"])
+            cfg = json.load(open(os.path.join(d, "config.json")))
+            self.assertEqual(cfg["throttle_map"], "off-half")
+            self.assertEqual(pilot_gate0p.learned(d)().throttle_map, "off-half")
+            del cfg["throttle_map"]
+            json.dump(cfg, open(os.path.join(d, "config.json"), "w"))
+            self.assertEqual(pilot_gate0p.learned(d)().throttle_map, "linear")
 
 
 if __name__ == "__main__":
