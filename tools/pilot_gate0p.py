@@ -1,7 +1,11 @@
 """Gate 0p's measurement (#119; ROADMAP *Gate 0p, the pilot*): the scripted helmsman over the
 scripted pilot against the scripted helmsman over the exact executor, from the same starts.
 
-    cd <tree> && PYTHONPATH=. python tools/pilot_gate0p.py <out.json> [first_seed last_seed]
+    cd <tree> && PYTHONPATH=. python tools/pilot_gate0p.py <out.json> [first_seed last_seed] [--pilot-run DIR]
+
+With `--pilot-run`, the pilot is a learned one (#123): `LearnedPilot` with the run's latest
+weights, its mean action (sigma 0), in place of `ScriptedPilot`. The measurement itself is
+`ksp_sim/pilot_eval.py`.
 
 The default seeds are Gate 0a's evaluation, 424242-424249, hardest starts, judged at 4000 s,
 5 decisions, the Verlet coast and the linear Δv scale: the episode `evaluate` flies, with the
@@ -19,86 +23,33 @@ side, Δv total and median, decisions, and the Δv ratio pilot / exact - 1 per e
 medians and of the totals, over the episodes on target on both sides, with the others listed.
 """
 import json
-import statistics
 import sys
 
-from ksp_sim.helmsman import fly, scripted_order
-from ksp_sim.pilot import ScriptedPilot
-from ksp_sim.rl.train_helmsman import EVAL_SEED, new_episode
+from ksp_sim.pilot_eval import EVAL_SEED, measure, summary
 
 
-class DelayedExact:
-    """The exact executor, with its first burn ignited `delay_s` after reaching its point."""
-
-    def __init__(self, delay_s: float):
-        self.delay_s, self.orders = delay_s, 0
-
-    def fly(self, episode, nu, dv_mps, angle_rad):
-        episode.coast_to(nu)
-        if self.orders == 0 and self.delay_s > 0.0:
-            episode.coast_until(min(episode.t + self.delay_s, episode.episode_s))
-        self.orders += 1
-        if episode.ship.crashed or episode.t >= episode.episode_s:
-            return None
-        t0 = episode.t
-        return _Flown(t0, episode.burn(dv_mps, angle_rad))
-
-
-class _Flown:
-    def __init__(self, t_ignite_s, delivered_mps):
-        self.t_ignite_s, self.delivered_mps = t_ignite_s, delivered_mps
-
-
-def side(ep) -> dict:
-    return {"outcome": ep.outcome, "dv_spent_mps": float(ep.ship.dv_spent_mps), "decisions": ep.decisions,
-            "ended_by": ep.ended_by,
-            "burns": [{"t_s": t, "ordered_mps": float(o), "delivered_mps": float(d)} for t, o, d in ep.burns]}
-
-
-def measure(seed: int) -> dict:
-    exact = fly(new_episode("hardest", seed), scripted_order)
-    pilot = ScriptedPilot()
-    flown = fly(new_episode("hardest", seed, pilot=pilot), scripted_order)
-    first_turn = pilot.flights[0].turn_s if pilot.flights else 0.0
-    delayed = fly(new_episode("hardest", seed, pilot=DelayedExact(first_turn)), scripted_order)
-    row = {"seed": seed, "exact": side(exact), "pilot": side(flown), "delayed": side(delayed),
-           "first_turn_s": first_turn,
-           "flights": [{"t_order_s": f.t_order_s, "t_arrive_s": f.t_arrive_s, "turn_s": f.turn_s,
-                        "ordered_mps": float(f.ordered_mps), "delivered_mps": float(f.delivered_mps),
-                        "error_at_ignition_deg": f.error_at_ignition_rad * 57.29577951308232,
-                        "max_error_in_burn_deg": f.max_error_in_burn_rad * 57.29577951308232}
-                       for f in pilot.flights]}
-    row["first_turn_cost_mps"] = row["delayed"]["dv_spent_mps"] - row["exact"]["dv_spent_mps"]
-    row["rest_cost_mps"] = row["pilot"]["dv_spent_mps"] - row["delayed"]["dv_spent_mps"]
-    return row
-
-
-def summary(rows: list) -> dict:
-    out = {"episodes": len(rows)}
-    for k in ("exact", "pilot", "delayed"):
-        dv = [r[k]["dv_spent_mps"] for r in rows]
-        out[k] = {"on_target": sum(r[k]["outcome"] == "on_target" for r in rows),
-                  "crashed": sum(r[k]["outcome"] == "crashed" for r in rows),
-                  "dv_total_mps": sum(dv), "dv_median_mps": statistics.median(dv),
-                  "decisions": [r[k]["decisions"] for r in rows]}
-    both = [r for r in rows if r["exact"]["outcome"] == r["pilot"]["outcome"] == "on_target"]
-    out["both_on_target"] = [r["seed"] for r in both]
-    out["not_both_on_target"] = [[r["seed"], r["exact"]["outcome"], r["pilot"]["outcome"]]
-                                 for r in rows if r not in both]
-    if both:
-        p = [r["pilot"]["dv_spent_mps"] for r in both]
-        e = [r["exact"]["dv_spent_mps"] for r in both]
-        per = [a / b - 1.0 for a, b in zip(p, e)]
-        out["ratio_minus_1"] = {"per_episode_median": statistics.median(per), "per_episode_max": max(per),
-                                "per_episode_min": min(per), "of_medians": statistics.median(p) / statistics.median(e) - 1.0,
-                                "of_totals": sum(p) / sum(e) - 1.0}
-    return out
+def learned(run_dir):
+    import os
+    from ksp_sim.pilot import PILOT_ACTION_DIM, PILOT_OBS_DIM
+    from ksp_sim.rl import model as rl_model
+    from ksp_sim.rl.train_pilot import learned_pilot_factory
+    cfg = json.load(open(os.path.join(run_dir, "config.json")))
+    model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=cfg["hidden"], layers=cfg["layers"],
+                                 action_dim=PILOT_ACTION_DIM)
+    model.load_weights(os.path.join(run_dir, "latest.weights.h5"))
+    return learned_pilot_factory(model)
 
 
 def main(argv):
+    argv = list(argv)
+    make_pilot = {}
+    if "--pilot-run" in argv:
+        i = argv.index("--pilot-run")
+        make_pilot = {"make_pilot": learned(argv[i + 1])}
+        del argv[i:i + 2]
     out_path = argv[1]
     first, last = (int(argv[2]), int(argv[3])) if len(argv) > 3 else (EVAL_SEED, EVAL_SEED + 7)
-    rows = [measure(s) for s in range(first, last + 1)]
+    rows = [measure(s, **make_pilot) for s in range(first, last + 1)]
     result = {"seeds": [first, last], "rows": rows, "summary": summary(rows)}
     with open(out_path, "w") as f:
         json.dump(result, f, indent=1)

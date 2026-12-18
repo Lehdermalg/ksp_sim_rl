@@ -1,0 +1,294 @@
+"""Train the pilot (Gate 0p, step two; #123): PPO on the decisions of `LearnedPilot`, each order
+of a helmsman flown from its point to its burn's end. At the end, evaluate it as Gate 0p is
+evaluated (`tools/pilot_gate0p.py`'s measurement, the learned pilot in place of the scripted one).
+
+    python -m ksp_sim.rl.train_pilot --run-dir runs/pilot-s1 --seed 1 \\
+        --helmsman runs/helm-over-s4 --helmsman runs/helm-over-s8 --helmsman runs/helm-log-s8
+
+An epoch is `episodes_per_epoch` whole helmsman episodes from the hardest starts, flown on the
+Verlet coast with the learned pilot. Each episode's helmsman is the scripted one (a share
+`scripted_share`) or one of the learned helmsmen named, in turn (their own config, the policy's
+mean action, as `evaluate` flies them). Every order the pilot flies is one PPO episode: its
+decisions, then one reward at the end, `pilot.order_score` (minus the Δv the scripted helmsman
+would need to take the pilot's orbit to the exact executor's from the same point, as a share of
+the order). The training set's perturbations (ROADMAP: "with perturbations"):
+- the start attitude, uniform, in a share `attitude_p` of episodes (otherwise radially up, as
+  Gate 0a's starts);
+- each order's Δv, log-uniform within a factor `dv_factor`, and its angle, uniform within
+  `angle_deg`, in a share `order_p` of orders. The pilot and its exact reference fly the same
+  perturbed order.
+
+Episode seeds are `PILOT_SEED_BASE + 1_000_000 * seed + 1000 * epoch + episode`: disjoint from
+Gate 0a's 424242-424249, from the helmsman's training seeds (below 1.1e6 and from 1e8), from the
+class seeds (2.0e6-2.2e6) and from the development seeds 1000-1063.
+"""
+
+import argparse
+import csv
+import dataclasses
+import datetime as _dt
+import json
+import math
+import os
+import platform
+import sys
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ksp_sim.controls import gaussian_log_prob_np, sample_action
+from ksp_sim.helmsman import fly, scripted_order
+from ksp_sim.pilot import PILOT_ACTION_DIM, PILOT_OBS_DIM, LearnedPilot
+from ksp_sim.rl.advantages import compute_gae
+from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
+from ksp_sim.rl.train_helmsman import new_episode
+
+PILOT_SEED_BASE = 7_000_000
+METRIC_FIELDS = ["epoch", "orders", "decisions", "mean_score", "first_order_score", "mean_correction_mps",
+                 "failed", "outcomes", "mean_dv_mps", "policy_loss", "value_loss", "sigma", "seconds"]
+HELMSMAN_KEYS = ("reward", "dv_encoding", "decisions_max", "done_output", "observe_clock",
+                 "direction_encoding", "intents")
+
+
+@dataclass
+class PilotConfig:
+    helmsmen: list = field(default_factory=list)  # run dirs of learned helmsmen (their config.json, latest weights)
+    scripted_share: float = 0.5   # share of episodes whose orders come from the scripted helmsman
+    attitude_p: float = 0.5       # share of episodes started at a uniform attitude, not radially up
+    order_p: float = 0.5          # share of orders perturbed
+    dv_factor: float = 1.25       # an order's Δv x exp(U(-ln f, ln f))
+    angle_deg: float = 10.0       # an order's angle + U(-a, a)
+    epochs: int = 300
+    episodes_per_epoch: int = 32
+    seed: int = 1
+    sigma: float = 0.1
+    sigma_final: float | None = 0.02
+    discount_factor: float = 1.0
+    gae_lambda: float = 0.95
+    ppo_clip: float = 0.2
+    ppo_passes: int = 4
+    minibatch: int = 256
+    value_coef: float = 0.5
+    learning_rate: float = 3.0e-4
+    clipnorm: float = 0.5
+    hidden: int = 64
+    layers: int = 2
+    save_every: int = 20
+
+    def __post_init__(self):
+        if not 0.0 <= self.scripted_share <= 1.0:
+            raise ValueError(f"scripted_share is a share in [0, 1], not {self.scripted_share!r}")
+        if self.scripted_share < 1.0 and not self.helmsmen:
+            raise ValueError("learned helmsmen are needed unless scripted_share is 1")
+        if self.sigma_final is not None and not self.sigma_final > 0.0:
+            raise ValueError(f"sigma_final must be > 0, not {self.sigma_final!r}")
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
+
+def sigma_at(config: PilotConfig, epoch: int) -> float:
+    if config.sigma_final is None or config.epochs <= 1:
+        return config.sigma
+    return config.sigma + (config.sigma_final - config.sigma) * epoch / (config.epochs - 1)
+
+
+def episode_seed(config: PilotConfig, epoch: int, k: int) -> int:
+    return PILOT_SEED_BASE + 1_000_000 * config.seed + 1000 * epoch + k
+
+
+# ------------------------------------------------------------------ the policies, in numpy
+def numpy_policy(weights):
+    """The actor-critic of `rl.model.build_model` as numpy: `f(obs) -> (mu, value)`. Collection
+    calls the network once per decision, and Keras' call overhead would dominate."""
+    *trunk, wp, bp, wv, bv = [np.asarray(w, dtype=np.float32) for w in weights]
+    layers = list(zip(trunk[0::2], trunk[1::2]))
+
+    def f(obs):
+        x = np.asarray(obs, dtype=np.float32)
+        for w, b in layers:
+            x = np.tanh(x @ w + b)
+        return 1.0 / (1.0 + np.exp(-(x @ wp + bp))), float((x @ wv + bv)[0])
+    return f
+
+
+def load_helmsman(run_dir: str):
+    """A learned helmsman's episode settings and its mean-action policy, from its run directory."""
+    from ksp_sim.helmsman import action_dim, obs_dim
+    from ksp_sim.rl import model as rl_model
+    cfg = json.load(open(os.path.join(run_dir, "config.json")))
+    kwargs = {k: cfg[k] for k in HELMSMAN_KEYS if cfg.get(k) is not None}
+    model = rl_model.build_model(obs_dim=obs_dim(bool(cfg.get("observe_clock"))), hidden=cfg["hidden"],
+                                 layers=cfg["layers"],
+                                 action_dim=action_dim(bool(cfg.get("done_output")), cfg.get("direction_encoding", "angle"),
+                                                       bool(cfg.get("intents"))))
+    model.load_weights(os.path.join(run_dir, "latest.weights.h5"))
+    f = numpy_policy(model.get_weights())
+    return kwargs, (lambda ep: np.clip(f(ep.observe())[0], 0.0, 1.0))
+
+
+def order_hook(config: PilotConfig, rng):
+    def hook(episode, dv, angle):
+        if rng.random() < config.order_p:
+            dv = dv * math.exp(rng.uniform(-1.0, 1.0) * math.log(config.dv_factor))
+            angle = angle + math.radians(rng.uniform(-config.angle_deg, config.angle_deg))
+        return dv, angle
+    return hook
+
+
+def collect(policy_f, config: PilotConfig, epoch: int, rng, helmsmen):
+    sigma = sigma_at(config, epoch)
+    obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
+    scores, firsts, corrections, failed, outcomes, dvs, n_dec = [], [], [], 0, {}, [], 0
+    for k in range(config.episodes_per_epoch):
+        record = []
+
+        def sampled(obs):
+            mu, value = policy_f(obs)
+            action = sample_action(mu, sigma, rng)
+            record.append((obs, action, float(np.sum(gaussian_log_prob_np(mu, sigma, action))), value))
+            return action
+
+        learned = rng.random() >= config.scripted_share
+        kwargs, order_policy = helmsmen[(epoch * config.episodes_per_epoch + k) % len(helmsmen)] if learned \
+            else ({}, scripted_order)
+        pilot = LearnedPilot(sampled, score=True, order_hook=order_hook(config, rng))
+        ep = new_episode("hardest", episode_seed(config, epoch, k), pilot=pilot, **kwargs)
+        if rng.random() < config.attitude_p:
+            ep.ship.attitude_rad = rng.uniform(-math.pi, math.pi)
+        fly(ep, order_policy)
+        outcomes[ep.outcome] = outcomes.get(ep.outcome, 0) + 1
+        dvs.append(float(ep.ship.dv_spent_mps))
+        start = 0
+        for i, (n, flight) in enumerate(pilot.orders):
+            part = record[start:start + n]
+            start += n
+            if not part:
+                continue
+            rewards = [0.0] * (len(part) - 1) + [flight.score]
+            adv, vtar = compute_gae(rewards, [p[3] for p in part], 0.0, config.discount_factor, config.gae_lambda)
+            obs_b.append(np.asarray([p[0] for p in part], dtype=np.float32))
+            act_b.append(np.asarray([p[1] for p in part], dtype=np.float32))
+            logp_b.append(np.asarray([p[2] for p in part], dtype=np.float32))
+            adv_b.append(adv.astype(np.float32))
+            ret_b.append(vtar.astype(np.float32))
+            scores.append(flight.score)
+            if i == 0:
+                firsts.append(flight.score)
+            if math.isfinite(flight.correction_mps):
+                corrections.append(flight.correction_mps)
+            else:
+                failed += 1
+        n_dec += len(record)
+    advantages = np.concatenate(adv_b)
+    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    batch = {"obs": np.concatenate(obs_b), "actions": np.concatenate(act_b), "log_probs": np.concatenate(logp_b),
+             "advantages": advantages.astype(np.float32), "value_targets": np.concatenate(ret_b)}
+    stats = {"orders": len(scores), "decisions": n_dec, "mean_score": float(np.mean(scores)),
+             "first_order_score": float(np.mean(firsts)) if firsts else float("nan"),
+             "mean_correction_mps": float(np.mean(corrections)) if corrections else float("nan"),
+             "failed": failed, "outcomes": dict(sorted(outcomes.items())), "mean_dv_mps": float(np.mean(dvs)),
+             "sigma": sigma}
+    return batch, stats
+
+
+def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
+    import tensorflow as tf
+
+    from ksp_sim.rl import model as rl_model
+
+    os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
+    metrics_path = os.path.join(run_dir, "metrics.csv")
+    if os.path.exists(metrics_path):
+        raise FileExistsError(f"{run_dir} already holds a run; pick a new --run-dir")
+    tf.keras.utils.set_random_seed(config.seed)
+    rng = np.random.default_rng(config.seed)
+    model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=config.hidden, layers=config.layers,
+                                 action_dim=PILOT_ACTION_DIM)
+    optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7, clipnorm=config.clipnorm)
+    helmsmen = [load_helmsman(d) for d in config.helmsmen]
+    json.dump(config.to_dict(), open(os.path.join(run_dir, "config.json"), "w"), indent=2)
+    meta = {**_git_meta(), "started": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
+            "numpy": np.__version__}
+    json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
+    with open(metrics_path, "w", newline="") as f:
+        csv.writer(f).writerow(METRIC_FIELDS)
+    row = {}
+    for epoch in range(config.epochs):
+        t0 = time.time()
+        batch, stats = collect(numpy_policy(model.get_weights()), config, epoch, rng, helmsmen)
+        obs, actions = tf.constant(batch["obs"]), tf.constant(batch["actions"])
+        old_logp, adv = tf.constant(batch["log_probs"]), tf.constant(batch["advantages"])
+        vtar = tf.constant(batch["value_targets"])
+        n = int(obs.shape[0])
+        p_losses, v_losses = [], []
+        for _ in range(config.ppo_passes):
+            order = rng.permutation(n)
+            for start in range(0, n, config.minibatch):
+                idx = order[start:start + config.minibatch]
+                with tf.GradientTape() as tape:
+                    p_loss, v_loss = rl_model.losses(model, tf.gather(obs, idx), tf.gather(actions, idx),
+                                                     tf.gather(old_logp, idx), tf.gather(adv, idx),
+                                                     tf.gather(vtar, idx), stats["sigma"], clip=config.ppo_clip)
+                    loss = p_loss + config.value_coef * v_loss
+                grads = tape.gradient(loss, model.trainable_variables)
+                optimizer.apply_gradients(zip(grads, model.trainable_variables))
+                p_losses.append(float(p_loss))
+                v_losses.append(float(v_loss))
+        row = {**{k: stats[k] for k in ("orders", "decisions", "mean_score", "first_order_score",
+                                         "mean_correction_mps", "failed", "mean_dv_mps", "sigma")},
+               "epoch": epoch, "outcomes": json.dumps(stats["outcomes"]), "policy_loss": float(np.mean(p_losses)),
+               "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2)}
+        with open(metrics_path, "a", newline="") as f:
+            csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
+        _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
+        if epoch % config.save_every == 0 or epoch == config.epochs - 1:
+            _replace_weights(model, os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
+        log(f"epoch {epoch:4d} | score {row['mean_score']:+.4f} first {row['first_order_score']:+.4f} "
+            f"| correction {row['mean_correction_mps']:6.2f} m/s | failed {row['failed']} | {stats['outcomes']} "
+            f"| orders {row['orders']} decisions {row['decisions']} | sigma {row['sigma']:.4f} | {row['seconds']:.0f}s")
+    return row
+
+
+def learned_pilot_factory(model_or_weights):
+    """Gate 0p's evaluation flies the policy's mean action (sigma 0)."""
+    weights = model_or_weights.get_weights() if hasattr(model_or_weights, "get_weights") else model_or_weights
+    f = numpy_policy(weights)
+    return lambda: LearnedPilot(lambda obs: np.clip(f(obs)[0], 0.0, 1.0))
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--run-dir", required=True)
+    p.add_argument("--helmsman", action="append", default=[], dest="helmsmen")
+    for f in dataclasses.fields(PilotConfig):
+        if f.name == "helmsmen":
+            continue
+        kind = float if isinstance(f.default, float) else int
+        p.add_argument("--" + f.name.replace("_", "-"), type=kind, default=None)
+    p.add_argument("--no-eval", action="store_true")
+    a = p.parse_args(argv)
+    kw = {f.name: getattr(a, f.name) for f in dataclasses.fields(PilotConfig)
+          if f.name != "helmsmen" and getattr(a, f.name) is not None}
+    config = PilotConfig(helmsmen=[os.path.abspath(d) for d in a.helmsmen], **kw)
+    train(config, a.run_dir)
+    if not a.no_eval:
+        import tensorflow as tf  # noqa: F401
+        from ksp_sim.pilot_eval import measure_all
+        from ksp_sim.rl import model as rl_model
+        model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=config.hidden, layers=config.layers,
+                                     action_dim=PILOT_ACTION_DIM)
+        model.load_weights(os.path.join(a.run_dir, "latest.weights.h5"))
+        result = measure_all(learned_pilot_factory(model))
+        _replace_json(result, os.path.join(a.run_dir, "eval-pilot.json"))
+        s = result["gate"]["summary"]
+        _log(f"Gate 0p evaluation: pilot on target {s['pilot']['on_target']}/8, Δv {s['pilot']['dv_total_mps']:.1f} "
+             f"against exact {s['exact']['dv_total_mps']:.1f}; per-episode excess max "
+             f"{s.get('ratio_minus_1', {}).get('per_episode_max', float('nan')):+.4f}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
