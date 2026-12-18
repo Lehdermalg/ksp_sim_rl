@@ -39,7 +39,7 @@ import numpy as np
 
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.helmsman import fly, scripted_order
-from ksp_sim.pilot import PILOT_ACTION_DIM, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot
+from ksp_sim.pilot import ORDER_ENCODINGS, PILOT_ACTION_DIM, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
 from ksp_sim.rl.train_helmsman import new_episode
@@ -76,10 +76,13 @@ class PilotConfig:
     layers: int = 2
     save_every: int = 20
     throttle_map: str = "linear"  # how u1 sets the throttle (pilot.THROTTLE_MAPS; #125)
+    order_encoding: str = "linear"  # how the order's size enters the observation (pilot.ORDER_ENCODINGS; #127)
 
     def __post_init__(self):
         if self.throttle_map not in THROTTLE_MAPS:
             raise ValueError(f"throttle_map must be one of {THROTTLE_MAPS}, not {self.throttle_map!r}")
+        if self.order_encoding not in ORDER_ENCODINGS:
+            raise ValueError(f"order_encoding must be one of {ORDER_ENCODINGS}, not {self.order_encoding!r}")
         if not 0.0 <= self.scripted_share <= 1.0:
             raise ValueError(f"scripted_share is a share in [0, 1], not {self.scripted_share!r}")
         if self.scripted_share < 1.0 and not self.helmsmen:
@@ -156,7 +159,8 @@ def collect(policy_f, config: PilotConfig, epoch: int, rng, helmsmen):
         learned = rng.random() >= config.scripted_share
         kwargs, order_policy = helmsmen[(epoch * config.episodes_per_epoch + k) % len(helmsmen)] if learned \
             else ({}, scripted_order)
-        pilot = LearnedPilot(sampled, score=True, order_hook=order_hook(config, rng), throttle_map=config.throttle_map)
+        pilot = LearnedPilot(sampled, score=True, order_hook=order_hook(config, rng), throttle_map=config.throttle_map,
+                             order_encoding=config.order_encoding)
         ep = new_episode("hardest", episode_seed(config, epoch, k), pilot=pilot, **kwargs)
         if rng.random() < config.attitude_p:
             ep.ship.attitude_rad = rng.uniform(-math.pi, math.pi)
@@ -255,11 +259,16 @@ def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
     return row
 
 
-def learned_pilot_factory(model_or_weights, throttle_map: str = "linear"):
-    """Gate 0p's evaluation flies the policy's mean action (sigma 0), with the run's throttle mapping."""
+def learned_pilot_factory(model_or_weights, throttle_map: str = "linear", order_encoding: str = "linear"):
+    """Gate 0p's evaluation flies the policy's mean action (sigma 0), with the run's throttle mapping
+    and order encoding."""
     weights = model_or_weights.get_weights() if hasattr(model_or_weights, "get_weights") else model_or_weights
     f = numpy_policy(weights)
-    return lambda: LearnedPilot(lambda obs: np.clip(f(obs)[0], 0.0, 1.0), throttle_map=throttle_map)
+    return lambda: LearnedPilot(lambda obs: np.clip(f(obs)[0], 0.0, 1.0), throttle_map=throttle_map,
+                                order_encoding=order_encoding)
+
+
+STR_CHOICES = {"throttle_map": THROTTLE_MAPS, "order_encoding": ORDER_ENCODINGS}
 
 
 def main(argv=None) -> int:
@@ -270,7 +279,7 @@ def main(argv=None) -> int:
         if f.name == "helmsmen":
             continue
         if isinstance(f.default, str):
-            p.add_argument("--" + f.name.replace("_", "-"), default=None, choices=THROTTLE_MAPS)
+            p.add_argument("--" + f.name.replace("_", "-"), default=None, choices=STR_CHOICES[f.name])
             continue
         kind = float if isinstance(f.default, float) else int
         p.add_argument("--" + f.name.replace("_", "-"), type=kind, default=None)
@@ -287,7 +296,7 @@ def main(argv=None) -> int:
         model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=config.hidden, layers=config.layers,
                                      action_dim=PILOT_ACTION_DIM)
         model.load_weights(os.path.join(a.run_dir, "latest.weights.h5"))
-        result = measure_all(learned_pilot_factory(model, config.throttle_map))
+        result = measure_all(learned_pilot_factory(model, config.throttle_map, config.order_encoding))
         _replace_json(result, os.path.join(a.run_dir, "eval-pilot.json"))
         s = result["gate"]["summary"]
         _log(f"Gate 0p evaluation: pilot on target {s['pilot']['on_target']}/8, Δv {s['pilot']['dv_total_mps']:.1f} "

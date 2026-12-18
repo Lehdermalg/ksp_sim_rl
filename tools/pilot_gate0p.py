@@ -4,8 +4,9 @@ scripted pilot against the scripted helmsman over the exact executor, from the s
     cd <tree> && PYTHONPATH=. python tools/pilot_gate0p.py <out.json> [first_seed last_seed] [--pilot-run DIR]
 
 With `--pilot-run`, the pilot is a learned one (#123): `LearnedPilot` with the run's latest
-weights, its mean action (sigma 0), and the run's throttle mapping (`throttle_map` in its
-config.json; `linear` for runs before #125), in place of `ScriptedPilot`. The measurement itself
+weights, its mean action (sigma 0), the run's throttle mapping (`throttle_map` in its
+config.json; `linear` for runs before #125) and its order encoding (`order_encoding`; `linear`
+for runs before #127), in place of `ScriptedPilot`. The measurement itself
 is `ksp_sim/pilot_eval.py`.
 
 The default seeds are Gate 0a's evaluation, 424242-424249, hardest starts, judged at 4000 s,
@@ -38,7 +39,8 @@ def learned(run_dir):
     model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=cfg["hidden"], layers=cfg["layers"],
                                  action_dim=PILOT_ACTION_DIM)
     model.load_weights(os.path.join(run_dir, "latest.weights.h5"))
-    return learned_pilot_factory(model, cfg.get("throttle_map", "linear"))  # runs before #125: linear
+    # runs before #125 have no throttle_map, and runs before #127 no order_encoding: both "linear"
+    return learned_pilot_factory(model, cfg.get("throttle_map", "linear"), cfg.get("order_encoding", "linear"))
 
 
 def main(argv):
