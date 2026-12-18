@@ -51,6 +51,11 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 - the scripted helmsman over a scripted pilot that turns, 8/8, Δv +9.9 % in total and at most
   +16.3 % per episode against the exact executor, which sets Gate 0p's X = 17 % (C5 link 20).
 
+**Gate 0p** (the scripted helmsman's orders on the same evaluation, every episode on target on
+both sides within 17 % of the exact executor's Δv, ≥ 6/8 on each of 3 seeds named before
+training): not met by the first learned pilot. Seeds 1–3 give 5, 5 and 8 of 8 on target, and 0,
+0 and 5 of 8 within 17 % (C5 link 21).
+
 | scored | arm | chain · link | commit | seeds | stable | on target | predictions held |
 |---|---|---|---|---|---|---|---|
 | 2026-12-10 | flat PPO, Euler and Verlet (#20) | [C1 · 1](findings/C1.md#c1-1) | `18ffacc`, `9fafcdd` | 3 × 2 integrators | 2/48 | not measured | – |
@@ -194,7 +199,11 @@ L5–L8; the other lessons sit in the chains they came from.
   link 17, that fits the stop being the bet, not slow credit, on one arm each (link 18). The
   two together give Gate 0a 33 against the log scale's 43, inconclusive; no departure from
   additivity is detected (early stops and needs lowering additive, Gate 0a inconclusive and
-  leaning sub-additive), on one seed set, with one seed that never learned to fly (link 19).
+  leaning sub-additive), on one seed set, with one seed that never learned to fly (link 19). A
+  scripted pilot that turns flies the gate's orders 8/8 at +9.9 % Δv (link 20). The first
+  learned pilot, trained on a per-order score, doesn't meet Gate 0p: it never holds the throttle
+  at zero while it turns, so small first orders are spent at about 90° off. Its large first
+  orders are about level with turn-first (link 21).
 - **Best,** by the pooled count: the direction arm with oversampling, trained on the exact
   coast: 53/64 on target and 63/64 stable on seeds 1–8, 7, 6, 6 on the gate's seeds 1–3 (link
   15), one above link 10's 52/64 and 62/64, not meaningful. The best single policies are
@@ -212,8 +221,9 @@ L5–L8; the other lessons sit in the chains they came from.
   Verlet, one audit seed per arm also trained with Verlet, and a full Verlet re-run if they
   disagree (the owner, 2026-12-14; C5, Open). Gate 0p is next (the owner, 2026-12-16): its
   scripted pilot that turns flies Gate 0a's orders 8/8 and sets X = 17 %, on every episode on
-  target on both sides (link 20; the owner's choices, C5, Open, Decided). The learned pilot's
-  plan is a separate PR.
+  target on both sides (link 20; the owner's choices, C5, Open, Decided). The first learned
+  pilot (#124, 8 seeds) does not meet it (link 21). Whether to redesign, and how, is the
+  owner's.
 
 ## Index: one line per link
 ### C1 index
@@ -279,6 +289,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [18](findings/C5.md#c5-18) | scored, 6/12 held | Link 16's arm with potential-based shaping (`--shaping potential`, #113's branch at `e72fcc1`, closed unmerged), `kepler`, 8 seeds: Gate 0a 13 against 16 of 64 and early stops 50 against 45, both not meaningful, so by the rule no effect; needs lowering 22 against 45 of 768, not meaningful, 1 seed of 8 reaching the region. "Done" still took 41–49 % of training decisions at epochs 25–34 (link 16: 43–50 %). With link 17, the data fit link 16's reading that the early stop is the bet, not slow credit (one arm each, not a proof). The tripwire is quiet. |
 | [19](findings/C5.md#c5-19) | scored, 11/15 held | Link 17's arm with potential-based shaping as well (`--dv-encoding log --shaping potential`, #116's branch at `6474725`, closed unmerged), `kepler`, 8 seeds: Gate 0a 33 against 43 of 64, inconclusive; early stops 24 against 15 and needs lowering 230 against 319 of 768, not meaningful, so by #116's rule inconclusive against L. The owner's interaction I_i = (C_i − L_i) − (S_i − int_i) detects no departure from additivity: early stops and needs lowering additive, Gate 0a inconclusive (mean −0.875, SE 0.67), on one seed set. Seed 6 never learned to fly (26–47 of 64 training crashes at epochs 100–299) and stays in the score. The tripwire is quiet. |
 | [20](findings/C5.md#c5-20) | scored, 9/10 held | Gate 0p, step one (#120): a scripted pilot that turns (5°/s cap, wheels 0.348°/s² from the simulator's defaults; turn first, ignite within 1°, radially-up start, the owner's choices) flies the scripted helmsman's orders on Gate 0a's evaluation 8/8 on target, Δv 1423.6 against the exact executor's 1295.7 (+9.9 %), median 75.1 against 74.2, decisions 27 against 23; 8 episodes, deterministic. Nearly all of it is the first burn's 27.5–32.3 s wait for the turn; later orders ignite on time. X = 17 % (every episode on target on both sides, the owner's form), set by 424242 alone (+16.3 %; the next +11.0 %). |
+| [21](findings/C5.md#c5-21) | scored, 4/10 held | Gate 0p, step two (#124, `a09115a`): a learned pilot that acts every 0.5 s from the order's point (rate and throttle, owning ignition; the lead turn scripted), trained 300 epochs on a per-order correction score, 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 5, 5 and 8 of 8 on target on the gate seeds 1–3, and 0, 0 and 5 of 8 within 17 %. Gate 0p not met; no seed of 8 passes, and each has an episode at +78 to +82 %. Development (64 seeds): 31–61 on target, only seed 3 below turn-first's Δv, none below the 30° script's. It never holds the throttle at zero while it turns, so small first orders are spent at about 90° off. Large ones are about level with turn-first, and later orders are within about 0.6 m/s. |
 
 ## Lessons
 | lesson | from | one line |
