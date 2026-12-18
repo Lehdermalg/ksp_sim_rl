@@ -211,9 +211,10 @@ L5–L8; the other lessons sit in the chains they came from.
   seeds), and seed 1 passes. Seeds 2 and 3 fail on 424249 alone: the pilot waits before
   igniting, but not long enough on a small order (link 22). The order's size on a log scale
   doesn't lengthen that wait, and splits the seeds. In 4 of 8, the large first burns leave the
-  periapsis deep in the atmosphere, and #109's early `coast_to` return then puts the next burn at
-  the wrong place, in every such crash at the gate. Against link 22 it is inconclusive, leaning
-  worse (link 23).
+  periapsis deep in the atmosphere. Every such crash at the gate passes through #109's early
+  `coast_to` return, but a coast without it crashes them all the same: the first burn is the
+  cause. The per-order score prices such a burn at only −0.12 to −0.31. Against link 22 it is
+  inconclusive, leaning worse (link 23).
 - **Best,** by the pooled count: the direction arm with oversampling, trained on the exact
   coast: 53/64 on target and 63/64 stable on seeds 1–8, 7, 6, 6 on the gate's seeds 1–3 (link
   15), one above link 10's 52/64 and 62/64, not meaningful. The best single policies are
@@ -234,9 +235,9 @@ L5–L8; the other lessons sit in the chains they came from.
   target on both sides (link 20; the owner's choices, C5, Open, Decided). The first learned
   pilot (#124, 8 seeds) does not meet it (link 21). Nor does the off-half throttle (#126, 8
   seeds), though seeds 1 and 5 pass and seeds 2 and 3 fail on 424249 alone (link 22). Nor does
-  the log-scale order size (#128, 8 seeds), where no seed passes; 4 of 8 seeds are lost through
-  #109's early return (link 23). Whether to go on, and how, is the owner's; fixing #109 is a
-  candidate ahead of any pilot redesign.
+  the log-scale order size (#128, 8 seeds), where no seed passes. In 4 of 8 seeds, first burns
+  leave the periapsis deep in the atmosphere; #109's early return is on their path, but without
+  it they crash all the same (link 23). Whether to go on, and how, is the owner's.
 
 ## Index: one line per link
 ### C1 index
@@ -304,7 +305,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [20](findings/C5.md#c5-20) | scored, 9/10 held | Gate 0p, step one (#120): a scripted pilot that turns (5°/s cap, wheels 0.348°/s² from the simulator's defaults; turn first, ignite within 1°, radially-up start, the owner's choices) flies the scripted helmsman's orders on Gate 0a's evaluation 8/8 on target, Δv 1423.6 against the exact executor's 1295.7 (+9.9 %), median 75.1 against 74.2, decisions 27 against 23; 8 episodes, deterministic. Nearly all of it is the first burn's 27.5–32.3 s wait for the turn; later orders ignite on time. X = 17 % (every episode on target on both sides, the owner's form), set by 424242 alone (+16.3 %; the next +11.0 %). |
 | [21](findings/C5.md#c5-21) | scored, 4/10 held | Gate 0p, step two (#124, `a09115a`): a learned pilot that acts every 0.5 s from the order's point (rate and throttle, owning ignition; the lead turn scripted), trained 300 epochs on a per-order correction score, 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 5, 5 and 8 of 8 on target on the gate seeds 1–3, and 0, 0 and 5 of 8 within 17 %. Gate 0p not met; no seed of 8 passes, and each has an episode at +78 to +82 %. Development (64 seeds): 31–61 on target, only seed 3 below turn-first's Δv, none below the 30° script's. It never holds the throttle at zero while it turns, so small first orders are spent at about 90° off. Large ones are about level with turn-first, and later orders are within about 0.6 m/s. |
 | [22](findings/C5.md#c5-22) | scored, 10/14 held | Gate 0p, step three (#126, `8c9f284`): link 21's learned pilot with one change, the lower half of its throttle output mapped to engine off (throttle 100·clip(2u1 − 1, 0, 1)), 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 7, 8 and 8 of 8 on target on the gate seeds 1–3, and 7, 7 and 7 within 17 %. Gate 0p not met: seed 1 passes (424242 crashed, reported apart), and seeds 2 and 3 fail on 424249 alone (+42.6 %, +77.5 %). Of 8 seeds, 1 and 5 pass. Better than link 21 on the gate's within-17 % counts (U = 64 of 64) and on development Δv (U = 59). Development (64 seeds): 52–64 on target, 6 seeds below turn-first's Δv, none below the 30° script's. On 424249 the excess falls with the wait before ignition, from +59 to +78 % at 0 s to +2.8 % at 16 s. Seed 5 waits longest and runs large development orders out of the 120 s limit (all 7 of its crashes). |
-| [23](findings/C5.md#c5-23) | scored, 7/14 held | Gate 0p, step four (#128, `919b0a4`): link 22's pilot with one change, the order's size in the observation on the helmsman's log scale, ln(1 + order) / ln(1001), in place of order / 1000; 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 8, 5 and 5 of 8 on target on the gate seeds 1–3, and 7, 4 and 4 within 17 %. Gate 0p not met; no seed of 8 passes (link 22: seeds 1 and 5). Against link 22, inconclusive on both tests, leaning worse (U = 16 and 20; within 17 %, 45 against 56). Two families: seeds 1, 5, 6 and 7 fly the gate 8/8 and development 64/64 (seed 7's 15501 m/s is the lowest learned total so far, 62 above the 30° script). In seeds 2, 3, 4 and 8, the large first burns leave the periapsis at −24 to 33 km (others 43–61), and #109's early `coast_to` return then puts the next burn in the atmosphere, up to 132° off. Every such crash at the gate goes through it (11 of 11, traced); link 22 never reached it at the gate. 424249's median wait is unchanged at 8 s. |
+| [23](findings/C5.md#c5-23) | scored, 7/14 held | Gate 0p, step four (#128, `919b0a4`): link 22's pilot with one change, the order's size in the observation on the helmsman's log scale, ln(1 + order) / ln(1001), in place of order / 1000; 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 8, 5 and 5 of 8 on target on the gate seeds 1–3, and 7, 4 and 4 within 17 %. Gate 0p not met; no seed of 8 passes (link 22: seeds 1 and 5). Against link 22, inconclusive on both tests, leaning worse (U = 16 and 20; within 17 %, 45 against 56). Two families: seeds 1, 5, 6 and 7 fly the gate 8/8 and development 64/64 (seed 7's 15501 m/s is the lowest learned total so far, 62 above the 30° script). In seeds 2, 3, 4 and 8, the large first burns leave the periapsis at −24 to 33 km (others 43–61). Every such crash at the gate passes through #109's early `coast_to` return, but re-flown with a coast that lacks it, all 11 still crash or decay: the first burn is the cause, #109 a side issue. The per-order score prices those burns at only −0.12 to −0.31. 424249's median wait is unchanged at 8 s. |
 
 ## Lessons
 | lesson | from | one line |
