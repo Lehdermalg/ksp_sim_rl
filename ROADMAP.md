@@ -96,7 +96,13 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     learned layer. The gate is evaluated on those orders; orders from learned helmsmen are
     training data only (Training set, below).
   - **The bar:** ≥ 6/8 on target on each of 3 seeds named before training, with Δv no more
-    than X % above the exact executor's. A scripted pilot flies it first and sets X.
+    than 17 % above the exact executor's in every episode on target on both sides; the others
+    are reported apart. A scripted pilot flies it first and sets X.
+  - **Set: X = 17 %** (C5 link 20, #120; the owner, 2026-12-17). The scripted pilot that turns
+    flies Gate 0a's orders 8/8 on target. Its largest excess, 424242's +16.31 %, rounded up,
+    sets X, on n = 1 (the next is +10.99 %). It uses the owner's choices of 2026-12-17: the
+    simulator's rates, turn first with ignition within 1°, the radially-up start, the inertial
+    attitude held during a burn, and full throttle with the last step trimmed.
   - **How Δv is compared:** total Δv spent per episode (`dv_spent_mps`, the thrust
     acceleration integrated over every step), from the same start states (Gate 0a's evaluation
     seeds). A burn in the wrong direction counts in full, which is how a pilot's losses show.
@@ -104,7 +110,8 @@ The vehicle as `ksp_sim` defines it: payload to low Kerbin orbit.
     The helmsman reacts to where each burn actually left the vehicle, so after the first burn
     the two sides' orders differ, and "the same orders" cannot be compared. The PR that sets X
     says whether X bounds the median or every episode, and which episodes it covers: those on
-    target on both sides, or all 8 with the misses reported apart.
+    target on both sides, or all 8 with the misses reported apart. *Answered* (#120, the owner,
+    2026-12-17): every episode, those on target on both sides, the others reported apart.
   - **The exact executor's reference** (C5 link 1, `8be9524`; reproduced at `991778b`): 8/8 on
     target, 23.9–410.6 m/s per episode, median 74.2, total 1296.
   - **Decisions are reported too:** per episode, next to the exact executor's. On these starts
@@ -482,6 +489,9 @@ slack is added.
 - **How large must the Stage 2 vehicle set be to count as "any rocket"?**
 
 ## Changes
+- 2026-12-17: Gate 0p's X set to 17 % (C5 link 20, #120): the scripted pilot that turns flies
+  Gate 0a's orders 8/8, its largest per-episode excess +16.31 %; X bounds every episode on
+  target on both sides (the owner, 2026-12-17).
 - 2026-12-16: Gate 0a met: the owner tagged `gate-0a` at `e85b7d4` (C5 link 10). Its estimate is
   scored: 3 active days against 2–5, held; slope 0.86 (#117).
 - 2026-12-14: Side stage D (KSPDG) added, at the owner's suggestion: an outside validator in
