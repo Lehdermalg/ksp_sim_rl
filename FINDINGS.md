@@ -53,8 +53,9 @@ instead of rediscovering it. Read from the top and stop when you have what you n
 
 **Gate 0p** (the scripted helmsman's orders on the same evaluation, every episode on target on
 both sides within 17 % of the exact executor's Δv, ≥ 6/8 on each of 3 seeds named before
-training): not met by the first learned pilot. Seeds 1–3 give 5, 5 and 8 of 8 on target, and 0,
-0 and 5 of 8 within 17 % (C5 link 21).
+training): not met. The first learned pilot gives 5, 5 and 8 of 8 on target on seeds 1–3, and 0,
+0 and 5 of 8 within 17 % (C5 link 21). With the off-half throttle: 7, 8 and 8 on target and 7, 7
+and 7 within 17 %. Seed 1 passes; seeds 2 and 3 fail on 424249 alone (C5 link 22).
 
 | scored | arm | chain · link | commit | seeds | stable | on target | predictions held |
 |---|---|---|---|---|---|---|---|
@@ -203,7 +204,10 @@ L5–L8; the other lessons sit in the chains they came from.
   scripted pilot that turns flies the gate's orders 8/8 at +9.9 % Δv (link 20). The first
   learned pilot, trained on a per-order score, doesn't meet Gate 0p: it never holds the throttle
   at zero while it turns, so small first orders are spent at about 90° off. Its large first
-  orders are about level with turn-first (link 21).
+  orders are about level with turn-first (link 21). With the lower half of its throttle output
+  mapped to engine off, it is better on the gate and in development (U = 64 and 59 of 64, 8
+  seeds), and seed 1 passes. Seeds 2 and 3 fail on 424249 alone: the pilot waits before
+  igniting, but not long enough on a small order (link 22).
 - **Best,** by the pooled count: the direction arm with oversampling, trained on the exact
   coast: 53/64 on target and 63/64 stable on seeds 1–8, 7, 6, 6 on the gate's seeds 1–3 (link
   15), one above link 10's 52/64 and 62/64, not meaningful. The best single policies are
@@ -222,8 +226,9 @@ L5–L8; the other lessons sit in the chains they came from.
   disagree (the owner, 2026-12-14; C5, Open). Gate 0p is next (the owner, 2026-12-16): its
   scripted pilot that turns flies Gate 0a's orders 8/8 and sets X = 17 %, on every episode on
   target on both sides (link 20; the owner's choices, C5, Open, Decided). The first learned
-  pilot (#124, 8 seeds) does not meet it (link 21). Whether to redesign, and how, is the
-  owner's.
+  pilot (#124, 8 seeds) does not meet it (link 21). Nor does the off-half throttle (#126, 8
+  seeds), though seeds 1 and 5 pass and seeds 2 and 3 fail on 424249 alone (link 22). Whether to
+  go on, and how, is the owner's.
 
 ## Index: one line per link
 ### C1 index
@@ -290,6 +295,7 @@ L5–L8; the other lessons sit in the chains they came from.
 | [19](findings/C5.md#c5-19) | scored, 11/15 held | Link 17's arm with potential-based shaping as well (`--dv-encoding log --shaping potential`, #116's branch at `6474725`, closed unmerged), `kepler`, 8 seeds: Gate 0a 33 against 43 of 64, inconclusive; early stops 24 against 15 and needs lowering 230 against 319 of 768, not meaningful, so by #116's rule inconclusive against L. The owner's interaction I_i = (C_i − L_i) − (S_i − int_i) detects no departure from additivity: early stops and needs lowering additive, Gate 0a inconclusive (mean −0.875, SE 0.67), on one seed set. Seed 6 never learned to fly (26–47 of 64 training crashes at epochs 100–299) and stays in the score. The tripwire is quiet. |
 | [20](findings/C5.md#c5-20) | scored, 9/10 held | Gate 0p, step one (#120): a scripted pilot that turns (5°/s cap, wheels 0.348°/s² from the simulator's defaults; turn first, ignite within 1°, radially-up start, the owner's choices) flies the scripted helmsman's orders on Gate 0a's evaluation 8/8 on target, Δv 1423.6 against the exact executor's 1295.7 (+9.9 %), median 75.1 against 74.2, decisions 27 against 23; 8 episodes, deterministic. Nearly all of it is the first burn's 27.5–32.3 s wait for the turn; later orders ignite on time. X = 17 % (every episode on target on both sides, the owner's form), set by 424242 alone (+16.3 %; the next +11.0 %). |
 | [21](findings/C5.md#c5-21) | scored, 4/10 held | Gate 0p, step two (#124, `a09115a`): a learned pilot that acts every 0.5 s from the order's point (rate and throttle, owning ignition; the lead turn scripted), trained 300 epochs on a per-order correction score, 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 5, 5 and 8 of 8 on target on the gate seeds 1–3, and 0, 0 and 5 of 8 within 17 %. Gate 0p not met; no seed of 8 passes, and each has an episode at +78 to +82 %. Development (64 seeds): 31–61 on target, only seed 3 below turn-first's Δv, none below the 30° script's. It never holds the throttle at zero while it turns, so small first orders are spent at about 90° off. Large ones are about level with turn-first, and later orders are within about 0.6 m/s. |
+| [22](findings/C5.md#c5-22) | scored, 10/14 held | Gate 0p, step three (#126, `8c9f284`): link 21's learned pilot with one change, the lower half of its throttle output mapped to engine off (throttle 100·clip(2u1 − 1, 0, 1)), 8 seeds, flown by its mean action under the scripted helmsman on Gate 0a's evaluation: 7, 8 and 8 of 8 on target on the gate seeds 1–3, and 7, 7 and 7 within 17 %. Gate 0p not met: seed 1 passes (424242 crashed, reported apart), and seeds 2 and 3 fail on 424249 alone (+42.6 %, +77.5 %). Of 8 seeds, 1 and 5 pass. Better than link 21 on the gate's within-17 % counts (U = 64 of 64) and on development Δv (U = 59). Development (64 seeds): 52–64 on target, 6 seeds below turn-first's Δv, none below the 30° script's. On 424249 the excess falls with the wait before ignition, from +59 to +78 % at 0 s to +2.8 % at 16 s. Seed 5 waits longest and runs large development orders out of the 120 s limit (all 7 of its crashes). |
 
 ## Lessons
 | lesson | from | one line |
