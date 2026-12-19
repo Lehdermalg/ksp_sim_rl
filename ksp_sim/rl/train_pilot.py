@@ -30,6 +30,16 @@ the score measures k alone and the scripted branch of an unperturbed k is the pl
 learned helmsmen are frozen and fly their mean action, so both branches get the same orders for
 the same state.
 
+With `--init-weights` (#131, after C5 link 24) training starts from another pilot's weights,
+actor and critic, instead of a fresh initialisation: a run directory (its latest.weights.h5) or a
+.weights.h5 file. The network is built and seeded as without it, then the weights are loaded over
+it, so every random stream is the same as a fresh run's. The optimizer starts fresh (the weights
+file holds no Adam moments). A source whose layer shapes differ from this run's (hidden, layers,
+observation or action size), or whose run directory says another hidden, layers or throttle map,
+is refused before anything is loaded. The source's path and sha256 go into meta.json, and the
+loaded weights, before any update, into checkpoints/cp-init.weights.h5. Without the flag, nothing
+of this happens and the run is the one it was.
+
 Episode seeds are `PILOT_SEED_BASE + 1_000_000 * seed + 1000 * epoch + episode`: disjoint from
 Gate 0a's 424242-424249, from the helmsman's training seeds (below 1.1e6 and from 1e8), from the
 class seeds (2.0e6-2.2e6) and from the development seeds 1000-1063.
@@ -302,11 +312,73 @@ def collect_twin(policy_f, config: PilotConfig, epoch: int, rng, helmsmen):
     return batch, stats
 
 
-def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
+# ------------------------------------------------------------------ starting from another pilot
+INIT_CONFIG_KEYS = ("hidden", "layers", "throttle_map")
+
+
+def init_source(source: str) -> tuple:
+    """The weights file and, if there is one, the run's config.json for `--init-weights`: a run
+    directory gives its latest.weights.h5 and config.json; a .weights.h5 file gives itself and the
+    config.json beside it, or one level up for a file in checkpoints/."""
+    source = os.path.abspath(source)
+    if os.path.isdir(source):
+        h5, cfg = os.path.join(source, "latest.weights.h5"), os.path.join(source, "config.json")
+    else:
+        h5 = source
+        here = os.path.dirname(source)
+        cfg = os.path.join(here, "config.json")
+        if not os.path.exists(cfg) and os.path.basename(here) == "checkpoints":
+            cfg = os.path.join(os.path.dirname(here), "config.json")
+    if not os.path.isfile(h5):
+        raise FileNotFoundError(f"--init-weights: no weights file at {h5}")
+    return h5, (cfg if os.path.isfile(cfg) else None)
+
+
+def _h5_shapes(path: str) -> list:
+    import h5py
+    shapes = []
+    with h5py.File(path, "r") as f:
+        f.visititems(lambda name, obj: shapes.append(tuple(obj.shape)) if isinstance(obj, h5py.Dataset) else None)
+    return sorted(shapes)
+
+
+def check_init_source(config: PilotConfig, h5: str, cfg_path) -> None:
+    """Refuse a source that is not this run's network: another hidden, layers or throttle map in
+    its run's config, or other layer shapes in the file (which also catches another observation
+    or action size). Keras would refuse some of these too, but only after loading part of the file."""
+    if cfg_path is not None:
+        src = json.load(open(cfg_path))
+        for key in INIT_CONFIG_KEYS:
+            mine, theirs = getattr(config, key), src.get(key, "linear" if key == "throttle_map" else None)
+            if mine != theirs:
+                raise ValueError(f"--init-weights: the source run's {key} is {theirs!r}, this run's {mine!r} ({cfg_path})")
+    want = sorted([(PILOT_OBS_DIM, config.hidden), (config.hidden,)]
+                  + [(config.hidden, config.hidden), (config.hidden,)] * (config.layers - 1)
+                  + [(config.hidden, PILOT_ACTION_DIM), (PILOT_ACTION_DIM,), (config.hidden, 1), (1,)])
+    have = _h5_shapes(h5)
+    if have != want:
+        raise ValueError(f"--init-weights: {h5} holds layer shapes {have}, this run's network {want}")
+
+
+def _sha256(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def train(config: PilotConfig, run_dir: str, log=_log, init_weights: str | None = None) -> dict:
     import tensorflow as tf
 
     from ksp_sim.rl import model as rl_model
 
+    init = None
+    if init_weights is not None:
+        h5, cfg_path = init_source(init_weights)
+        check_init_source(config, h5, cfg_path)
+        init = {"path": h5, "sha256": _sha256(h5), "config": cfg_path}
     os.makedirs(os.path.join(run_dir, "checkpoints"), exist_ok=True)
     metrics_path = os.path.join(run_dir, "metrics.csv")
     if os.path.exists(metrics_path):
@@ -315,13 +387,19 @@ def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
     rng = np.random.default_rng(config.seed)
     model = rl_model.build_model(obs_dim=PILOT_OBS_DIM, hidden=config.hidden, layers=config.layers,
                                  action_dim=PILOT_ACTION_DIM)
+    if init is not None:
+        model.load_weights(init["path"])  # over the seeded initialisation: the random streams stay a fresh run's
     optimizer = tf.keras.optimizers.Adam(learning_rate=config.learning_rate, epsilon=1e-7, clipnorm=config.clipnorm)
     helmsmen = [load_helmsman(d) for d in config.helmsmen]
     json.dump(config.to_dict(), open(os.path.join(run_dir, "config.json"), "w"), indent=2)
     meta = {**_git_meta(), "started": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
             "argv": sys.argv, "python": platform.python_version(), "tensorflow": tf.__version__,
             "numpy": np.__version__}
+    if init is not None:
+        meta["init_weights"] = init
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
+    if init is not None:
+        _replace_weights(model, os.path.join(run_dir, "checkpoints", "cp-init.weights.h5"))
     with open(metrics_path, "w", newline="") as f:
         csv.writer(f).writerow(metric_fields(config))
     row = {}
@@ -384,12 +462,14 @@ def main(argv=None) -> int:
             continue
         kind = float if isinstance(f.default, float) else int
         p.add_argument("--" + f.name.replace("_", "-"), type=kind, default=None)
+    p.add_argument("--init-weights", default=None,
+                   help="start from these weights, actor and critic: a run directory or a .weights.h5 file (#131)")
     p.add_argument("--no-eval", action="store_true")
     a = p.parse_args(argv)
     kw = {f.name: getattr(a, f.name) for f in dataclasses.fields(PilotConfig)
           if f.name != "helmsmen" and getattr(a, f.name) is not None}
     config = PilotConfig(helmsmen=[os.path.abspath(d) for d in a.helmsmen], **kw)
-    train(config, a.run_dir)
+    train(config, a.run_dir, init_weights=a.init_weights)
     if not a.no_eval:
         import tensorflow as tf  # noqa: F401
         from ksp_sim.pilot_eval import measure_all
