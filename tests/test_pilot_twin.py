@@ -137,10 +137,9 @@ class TestScore(unittest.TestCase):
         before, action = self.copies[0]
         never = LearnedPilot(lambda obs: np.array([0.5, 0.0]))  # never burns: falls back
         b = pilot_twin.branch(before, action, never, scripted_order)
-        self.assertNotEqual(b.outcome, "on_target")
-        if b.ship.crashed:
-            self.assertEqual(pilot_twin.outcome_cost_mps(b),
-                             float(b.ship.dv_spent_mps) + pilot_twin.MISS_MPS + DV_MAX_MPS)
+        self.assertTrue(b.ship.crashed)
+        self.assertEqual(pilot_twin.outcome_cost_mps(b),
+                         float(b.ship.dv_spent_mps) + pilot_twin.MISS_MPS + DV_MAX_MPS)
         self.assertEqual(pilot_twin.twin_score(b, self.ep), -pilot_twin.CAP)
         self.assertEqual(pilot_twin.twin_score(self.ep, b), pilot_twin.CAP)
 
