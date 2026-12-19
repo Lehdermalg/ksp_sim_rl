@@ -18,6 +18,18 @@ the order). The training set's perturbations (ROADMAP: "with perturbations"):
   `angle_deg`, in a share `order_p` of orders. The pilot and its exact reference fly the same
   perturbed order.
 
+With `scheme="twin"` (#129, after C5 link 23) an episode trains one order instead of all of
+them (`ksp_sim/pilot_twin.py`): the episode is flown plainly, the scripted turn-first pilot on
+every order; one of the orders it flew, k, is picked uniformly; from a copy of the episode before
+decision k the learned pilot flies order k and the scripted pilot every later one, to the
+episode's end. Its one PPO episode is order k's decisions, and its reward the twin score: the
+outcome cost of the scripted branch (the scripted pilot at k too) minus the learned branch's, in
+units of 100 m/s (`pilot_twin.twin_score`). Only order k is perturbed (share `order_p`), the same
+way in both branches; the orders before and after it are flown as the helmsman gives them, so
+the score measures k alone and the scripted branch of an unperturbed k is the plain run. The
+learned helmsmen are frozen and fly their mean action, so both branches get the same orders for
+the same state.
+
 Episode seeds are `PILOT_SEED_BASE + 1_000_000 * seed + 1000 * epoch + episode`: disjoint from
 Gate 0a's 424242-424249, from the helmsman's training seeds (below 1.1e6 and from 1e8), from the
 class seeds (2.0e6-2.2e6) and from the development seeds 1000-1063.
@@ -37,9 +49,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ksp_sim import pilot_twin
 from ksp_sim.controls import gaussian_log_prob_np, sample_action
 from ksp_sim.helmsman import fly, scripted_order
-from ksp_sim.pilot import PILOT_ACTION_DIM, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot
+from ksp_sim.pilot import PILOT_ACTION_DIM, PILOT_OBS_DIM, THROTTLE_MAPS, LearnedPilot, ScriptedPilot
 from ksp_sim.rl.advantages import compute_gae
 from ksp_sim.rl.train import _git_meta, _log, _replace_json, _replace_weights
 from ksp_sim.rl.train_helmsman import new_episode
@@ -47,6 +60,16 @@ from ksp_sim.rl.train_helmsman import new_episode
 PILOT_SEED_BASE = 7_000_000
 METRIC_FIELDS = ["epoch", "orders", "decisions", "mean_score", "first_order_score", "mean_correction_mps",
                  "failed", "outcomes", "mean_dv_mps", "policy_loss", "value_loss", "sigma", "seconds"]
+# With scheme "twin", after METRIC_FIELDS (whose correction is then nan, `failed` counts learned
+# branches off target where the scripted one is on it, `outcomes` and `mean_dv_mps` are the
+# learned branches'): per order number k (0 = the first order flown), how many and the mean
+# score; the scripted branches' outcomes; the mean Δv learned - scripted where both are on target;
+# episodes with no order flown.
+TWIN_FIELDS = ["k_counts", "score_by_k", "scripted_outcomes", "both_on_target_ddv_mps", "skipped"]
+# How an episode trains the pilot. "every-order": the learned pilot flies every order, each scored
+# by `pilot.order_score` against the exact executor (#123). "twin": one order, scored by its
+# twin trajectories (above; `pilot_twin`).
+SCHEMES = ("every-order", "twin")
 HELMSMAN_KEYS = ("reward", "dv_encoding", "decisions_max", "done_output", "observe_clock",
                  "direction_encoding", "intents")
 
@@ -76,10 +99,13 @@ class PilotConfig:
     layers: int = 2
     save_every: int = 20
     throttle_map: str = "linear"  # how u1 sets the throttle (pilot.THROTTLE_MAPS; #125)
+    scheme: str = "every-order"   # how an episode trains the pilot (SCHEMES; #129)
 
     def __post_init__(self):
         if self.throttle_map not in THROTTLE_MAPS:
             raise ValueError(f"throttle_map must be one of {THROTTLE_MAPS}, not {self.throttle_map!r}")
+        if self.scheme not in SCHEMES:
+            raise ValueError(f"scheme must be one of {SCHEMES}, not {self.scheme!r}")
         if not 0.0 <= self.scripted_share <= 1.0:
             raise ValueError(f"scripted_share is a share in [0, 1], not {self.scripted_share!r}")
         if self.scripted_share < 1.0 and not self.helmsmen:
@@ -99,6 +125,10 @@ def sigma_at(config: PilotConfig, epoch: int) -> float:
 
 def episode_seed(config: PilotConfig, epoch: int, k: int) -> int:
     return PILOT_SEED_BASE + 1_000_000 * config.seed + 1000 * epoch + k
+
+
+def metric_fields(config: PilotConfig) -> list:
+    return METRIC_FIELDS + (TWIN_FIELDS if config.scheme == "twin" else [])
 
 
 # ------------------------------------------------------------------ the policies, in numpy
@@ -141,6 +171,8 @@ def order_hook(config: PilotConfig, rng):
 
 
 def collect(policy_f, config: PilotConfig, epoch: int, rng, helmsmen):
+    if config.scheme == "twin":
+        return collect_twin(policy_f, config, epoch, rng, helmsmen)
     sigma = sigma_at(config, epoch)
     obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
     scores, firsts, corrections, failed, outcomes, dvs, n_dec = [], [], [], 0, {}, [], 0
@@ -196,6 +228,80 @@ def collect(policy_f, config: PilotConfig, epoch: int, rng, helmsmen):
     return batch, stats
 
 
+def collect_twin(policy_f, config: PilotConfig, epoch: int, rng, helmsmen):
+    """`collect` for scheme "twin": per episode one order k, flown by the sampled policy in the
+    learned branch and scored by `pilot_twin.twin_score` (module docstring)."""
+    sigma = sigma_at(config, epoch)
+    obs_b, act_b, logp_b, adv_b, ret_b = [], [], [], [], []
+    scores, firsts, failed, outcomes, scripted_outcomes, dvs, n_dec = [], [], 0, {}, {}, [], 0
+    by_k, ddv, skipped = {}, [], 0
+    for i in range(config.episodes_per_epoch):
+        record = []
+
+        def sampled(obs):
+            mu, value = policy_f(obs)
+            action = sample_action(mu, sigma, rng)
+            record.append((obs, action, float(np.sum(gaussian_log_prob_np(mu, sigma, action))), value))
+            return action
+
+        learned = rng.random() >= config.scripted_share
+        kwargs, order_policy = helmsmen[(epoch * config.episodes_per_epoch + i) % len(helmsmen)] if learned \
+            else ({}, scripted_order)
+        ep = new_episode("hardest", episode_seed(config, epoch, i), **kwargs)
+        if rng.random() < config.attitude_p:
+            ep.ship.attitude_rad = rng.uniform(-math.pi, math.pi)
+        copies, flown = pilot_twin.fly_plain(ep, order_policy)
+        if not flown:
+            skipped += 1
+            continue
+        k = int(rng.integers(len(flown)))
+        before, action = copies[flown[k]]
+        dv_factor, dangle = 1.0, 0.0
+        if rng.random() < config.order_p:
+            dv_factor = math.exp(rng.uniform(-1.0, 1.0) * math.log(config.dv_factor))
+            dangle = math.radians(rng.uniform(-config.angle_deg, config.angle_deg))
+        pilot = LearnedPilot(sampled, throttle_map=config.throttle_map)
+        learned_ep = pilot_twin.branch(before, action, pilot, order_policy, dv_factor, dangle)
+        scripted_ep = ep if (dv_factor, dangle) == (1.0, 0.0) else \
+            pilot_twin.branch(before, action, ScriptedPilot(), order_policy, dv_factor, dangle)
+        if not record:
+            skipped += 1
+            continue
+        score = pilot_twin.twin_score(learned_ep, scripted_ep)
+        rewards = [0.0] * (len(record) - 1) + [score]
+        adv, vtar = compute_gae(rewards, [p[3] for p in record], 0.0, config.discount_factor, config.gae_lambda)
+        obs_b.append(np.asarray([p[0] for p in record], dtype=np.float32))
+        act_b.append(np.asarray([p[1] for p in record], dtype=np.float32))
+        logp_b.append(np.asarray([p[2] for p in record], dtype=np.float32))
+        adv_b.append(adv.astype(np.float32))
+        ret_b.append(vtar.astype(np.float32))
+        scores.append(score)
+        by_k.setdefault(k, []).append(score)
+        if k == 0:
+            firsts.append(score)
+        lo, so = learned_ep.outcome, scripted_ep.outcome
+        outcomes[lo] = outcomes.get(lo, 0) + 1
+        scripted_outcomes[so] = scripted_outcomes.get(so, 0) + 1
+        failed += int(lo != "on_target" and so == "on_target")
+        if lo == so == "on_target":
+            ddv.append(float(learned_ep.ship.dv_spent_mps - scripted_ep.ship.dv_spent_mps))
+        dvs.append(float(learned_ep.ship.dv_spent_mps))
+        n_dec += len(record)
+    advantages = np.concatenate(adv_b)
+    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    batch = {"obs": np.concatenate(obs_b), "actions": np.concatenate(act_b), "log_probs": np.concatenate(logp_b),
+             "advantages": advantages.astype(np.float32), "value_targets": np.concatenate(ret_b)}
+    stats = {"orders": len(scores), "decisions": n_dec, "mean_score": float(np.mean(scores)),
+             "first_order_score": float(np.mean(firsts)) if firsts else float("nan"),
+             "mean_correction_mps": float("nan"), "failed": failed, "outcomes": dict(sorted(outcomes.items())),
+             "mean_dv_mps": float(np.mean(dvs)), "sigma": sigma,
+             "k_counts": json.dumps({str(k): len(v) for k, v in sorted(by_k.items())}),
+             "score_by_k": json.dumps({str(k): round(float(np.mean(v)), 6) for k, v in sorted(by_k.items())}),
+             "scripted_outcomes": json.dumps(dict(sorted(scripted_outcomes.items()))),
+             "both_on_target_ddv_mps": float(np.mean(ddv)) if ddv else float("nan"), "skipped": skipped}
+    return batch, stats
+
+
 def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
     import tensorflow as tf
 
@@ -217,7 +323,7 @@ def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
             "numpy": np.__version__}
     json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=2)
     with open(metrics_path, "w", newline="") as f:
-        csv.writer(f).writerow(METRIC_FIELDS)
+        csv.writer(f).writerow(metric_fields(config))
     row = {}
     for epoch in range(config.epochs):
         t0 = time.time()
@@ -243,9 +349,10 @@ def train(config: PilotConfig, run_dir: str, log=_log) -> dict:
         row = {**{k: stats[k] for k in ("orders", "decisions", "mean_score", "first_order_score",
                                          "mean_correction_mps", "failed", "mean_dv_mps", "sigma")},
                "epoch": epoch, "outcomes": json.dumps(stats["outcomes"]), "policy_loss": float(np.mean(p_losses)),
-               "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2)}
+               "value_loss": float(np.mean(v_losses)), "seconds": round(time.time() - t0, 2),
+               **{k: stats[k] for k in TWIN_FIELDS if k in stats}}
         with open(metrics_path, "a", newline="") as f:
-            csv.writer(f).writerow([row[k] for k in METRIC_FIELDS])
+            csv.writer(f).writerow([row[k] for k in metric_fields(config)])
         _replace_weights(model, os.path.join(run_dir, "latest.weights.h5"))
         if epoch % config.save_every == 0 or epoch == config.epochs - 1:
             _replace_weights(model, os.path.join(run_dir, "checkpoints", f"cp-{epoch:04d}.weights.h5"))
@@ -262,6 +369,9 @@ def learned_pilot_factory(model_or_weights, throttle_map: str = "linear"):
     return lambda: LearnedPilot(lambda obs: np.clip(f(obs)[0], 0.0, 1.0), throttle_map=throttle_map)
 
 
+STR_CHOICES = {"throttle_map": THROTTLE_MAPS, "scheme": SCHEMES}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--run-dir", required=True)
@@ -270,7 +380,7 @@ def main(argv=None) -> int:
         if f.name == "helmsmen":
             continue
         if isinstance(f.default, str):
-            p.add_argument("--" + f.name.replace("_", "-"), default=None, choices=THROTTLE_MAPS)
+            p.add_argument("--" + f.name.replace("_", "-"), default=None, choices=STR_CHOICES[f.name])
             continue
         kind = float if isinstance(f.default, float) else int
         p.add_argument("--" + f.name.replace("_", "-"), type=kind, default=None)
